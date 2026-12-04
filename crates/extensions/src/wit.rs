@@ -297,7 +297,12 @@ impl Extension {
 
                 let mut items = Vec::new();
                 for video in res {
-                    items.push(video.try_into_with_store(&mut store).await?);
+                    match video.try_into_with_store(&mut store).await {
+                        Ok(video) => items.push(video),
+                        Err(error) => {
+                            tracing::warn!(%error, "skipping invalid video from extension");
+                        }
+                    }
                 }
                 Ok(items)
             }
@@ -318,7 +323,9 @@ impl Extension {
                     .map_err(|error| anyhow!("{error}"))?;
                 result.try_into_with_store(&mut store).await
             }
-            Extension::V0_1_0_DRAFT(_, None, _) => anyhow::bail!("extension does not export tracker"),
+            Extension::V0_1_0_DRAFT(_, None, _) => {
+                anyhow::bail!("extension does not export tracker")
+            }
         }
     }
 
@@ -338,7 +345,9 @@ impl Extension {
                     None => Ok(None),
                 }
             }
-            Extension::V0_1_0_DRAFT(_, None, _) => anyhow::bail!("extension does not export tracker"),
+            Extension::V0_1_0_DRAFT(_, None, _) => {
+                anyhow::bail!("extension does not export tracker")
+            }
         }
     }
 
@@ -357,7 +366,9 @@ impl Extension {
                     .map_err(|error| anyhow!("{error}"))?;
                 result.try_into_with_store(&mut store).await
             }
-            Extension::V0_1_0_DRAFT(_, None, _) => anyhow::bail!("extension does not export tracker"),
+            Extension::V0_1_0_DRAFT(_, None, _) => {
+                anyhow::bail!("extension does not export tracker")
+            }
         }
     }
 
@@ -371,7 +382,9 @@ impl Extension {
                 .call_remove_entry(&mut store, series_id)
                 .await?
                 .map_err(|error| anyhow!("{error}")),
-            Extension::V0_1_0_DRAFT(_, None, _) => anyhow::bail!("extension does not export tracker"),
+            Extension::V0_1_0_DRAFT(_, None, _) => {
+                anyhow::bail!("extension does not export tracker")
+            }
         }
     }
 }

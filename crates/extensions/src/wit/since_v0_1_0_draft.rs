@@ -190,6 +190,20 @@ impl TryFromWithStore<RelatedSeriesPage> for crate::types::RelatedSeriesPage {
     }
 }
 
+async fn try_optional_media_resource(
+    resource: Option<MediaResource>,
+    store: &mut wasmtime::Store<WasmState>,
+) -> Option<crate::types::MediaResource> {
+    let mr = resource?;
+    match mr.try_into_with_store(store).await {
+        Ok(converted) => Some(converted),
+        Err(error) => {
+            tracing::warn!(%error, "ignoring invalid media resource from extension");
+            None
+        }
+    }
+}
+
 impl TryFromWithStore<Spotlight> for crate::types::Spotlight {
     async fn try_from_with_store(
         spotlight: Spotlight,
@@ -197,10 +211,7 @@ impl TryFromWithStore<Spotlight> for crate::types::Spotlight {
     ) -> anyhow::Result<Self> {
         Ok(crate::types::Spotlight {
             series: spotlight.series.try_into_with_store(store).await?,
-            media_resource: match spotlight.media_resource {
-                Some(mr) => Some(mr.try_into_with_store(store).await?),
-                None => None,
-            },
+            media_resource: try_optional_media_resource(spotlight.media_resource, store).await,
         })
     }
 }
@@ -245,10 +256,7 @@ impl TryFromWithStore<Series> for crate::types::Series {
         Ok(crate::types::Series {
             id: series.id,
             titles: series.titles.into(),
-            poster_resource: match series.poster_resource {
-                Some(mr) => Some(mr.try_into_with_store(store).await?),
-                None => None,
-            },
+            poster_resource: try_optional_media_resource(series.poster_resource, store).await,
             synopsis: series.synopsis,
             r#type: series.type_,
         })
@@ -280,10 +288,8 @@ impl TryFromWithStore<Episode> for crate::types::Episode {
             id: episode.id,
             number: episode.number,
             title: episode.title,
-            thumbnail_resource: match episode.thumbnail_resource {
-                Some(mr) => Some(mr.try_into_with_store(store).await?),
-                None => None,
-            },
+            thumbnail_resource: try_optional_media_resource(episode.thumbnail_resource, store)
+                .await,
             description: episode.description,
         })
     }
