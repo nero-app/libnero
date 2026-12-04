@@ -1,4 +1,4 @@
-package nero:extension@0.1.0-draft-2026-10-15;
+package nero:extension@0.1.0-draft-2026-12-04;
 
 interface types {
   use wasi:http/types@0.2.7.{outgoing-request, error-code};
@@ -47,12 +47,31 @@ interface types {
     magnet-uri(string),
   }
 
+  /// Represents a localized title paired with its BCP-47 language tag.
+  ///
+  /// For example, `("en", "Example Title")` or `("es", "Título de ejemplo")`.
+  type localized-title = tuple<string, string>;
+
+  /// Represents the collection of titles associated with a series.
+  record titles {
+    /// Primary or canonical title defined by the provider.
+    canonical: string,
+    /// Original title in its native language or script, if available.
+    original: option<string>,
+    /// Romanized or transliterated form of the original title, if available.
+    romanized: option<string>,
+    /// Localized titles for specific languages.
+    localized: list<localized-title>,
+    /// Additional alternative titles, synonyms, or abbreviations.
+    alternatives: list<string>,
+  }
+
   /// Represents a series with its basic details.
   record series {
     /// Unique identifier for the series.
     id: string,
-    /// Title of the series.
-    title: string,
+    /// Titles of the series.
+    titles: titles,
     /// The media resource from which the series poster image can be retrieved.
     ///
     /// This can be either an HTTP request or a magnet URI, depending on how the poster is distributed.
@@ -61,6 +80,50 @@ interface types {
     synopsis: option<string>,
     /// Type of the series (e.g., TV show, movie), if available.
     %type: option<string>,
+  }
+
+  /// Represents the relationship between a series and a related series.
+  enum relation-type {
+    /// A direct continuation of the series.
+    sequel,
+    /// A series that precedes this one chronologically or narratively.
+    prequel,
+    /// A side story set within the same universe.
+    side-story,
+    /// The main series from which this one branches off.
+    parent-story,
+    /// A condensed recap or summary of the series.
+    summary,
+    /// An alternative version, retelling, or setting.
+    alternative,
+    /// A spin-off derived from the series.
+    spin-off,
+    /// An adaptation from or into another work.
+    adaptation,
+    /// Shares one or more characters with the series.
+    character,
+    /// Another relationship not covered by the variants above.
+    other,
+  }
+
+  /// Represents a series related to another series, along with the relationship type.
+  record related-series {
+    /// The related series.
+    series: series,
+    /// The relationship to the source series, if specified by the provider.
+    relation: option<relation-type>,
+  }
+
+  /// Represents a page of related series results, including pagination information.
+  record related-series-page {
+    /// List of related series on the current page.
+    series: list<related-series>,
+    /// The continuation token to use to fetch the next page. If this is
+    /// `none`, there are no more related series to fetch.
+    ///
+    /// The token is opaque and must be passed back unchanged to
+    /// `get-related-series` with the same `series-id`.
+    cursor: option<string>,
   }
 
   /// Represents a page of series results, including pagination information.
@@ -168,10 +231,62 @@ interface types {
   }
 }
 
+/// The `discover` interface provides curated and browsable views of series.
+///
+/// Content is organized into an ordered list of sections representing either
+/// highlighted series or browsable collections.
+interface discover {
+  use types.{series, series-page, media-resource, error};
+
+  /// A highlighted series, optionally paired with promotional artwork.
+  record spotlight {
+    /// The highlighted series.
+    series: series,
+    /// Promotional artwork for this spotlight, if available.
+    media-resource: option<media-resource>,
+  }
+
+  /// Metadata for a browsable collection of series.
+  record collection {
+    /// Unique identifier for the collection.
+    id: string,
+    /// Display title for the collection.
+    title: string,
+  }
+
+  /// A section within the discovery view.
+  variant section {
+    /// A small set of primary highlighted series.
+    ///
+    /// Intended for curated highlights rather than large lists; hosts may
+    /// truncate or ignore excessive items.
+    featured(list<series>),
+    /// A single highlighted series.
+    ///
+    /// Intended for occasional highlights rather than large sequences;
+    /// hosts may ignore excessive spotlight sections.
+    spotlight(spotlight),
+    /// A browsable collection whose series are retrieved on demand.
+    collection(collection),
+  }
+
+  /// Returns the ordered list of sections available for discovery.
+  get-sections: func() -> result<list<section>, error>;
+
+  /// Retrieves a paginated list of series belonging to a collection.
+  ///
+  /// * `collection-id`: The unique identifier of the collection.
+  /// * `cursor`: `none` to begin listing, or a cursor returned by the
+  ///   preceding call for the same `collection-id`.
+  ///
+  /// Fails with `error::not-found` if `collection-id` is not recognized.
+  get-collection: func(collection-id: string, cursor: option<string>) -> result<series-page, error>;
+}
+
 /// The `extractor` interface provides a set of functions to interact with the series-based media platform.
 /// It allows users to search for series, retrieve episodes and fetch video streams for episodes.
 interface extractor {
-  use types.{filter-category, search-filter, series-page, series, episodes-page, video, error};
+  use types.{filter-category, search-filter, series-page, series, related-series-page, episodes-page, video, error};
 
   /// Returns a list of available filters to use in the `search` method.
   filters: func() -> result<list<filter-category>, error>;
@@ -193,6 +308,15 @@ interface extractor {
   ///
   /// Fails with `error::not-found` if the identifier is not recognized.
   get-series-info: func(series-id: string) -> result<series, error>;
+
+  /// Retrieves a paginated list of series related to a given series, identified by its unique `series-id`.
+  ///
+  /// * `series-id`: The unique identifier for the series whose related entries are to be fetched.
+  /// * `cursor`: `none` to begin listing, or a cursor returned by the
+  ///   preceding call for the same `series-id`.
+  ///
+  /// Fails with `error::not-found` if the series identifier is not recognized.
+  get-related-series: func(series-id: string, cursor: option<string>) -> result<related-series-page, error>;
 
   /// Retrieves a paginated list of episodes for a given series, identified by its unique `series-id`.
   ///

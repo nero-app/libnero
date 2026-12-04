@@ -24,8 +24,59 @@ impl<T> Default for Page<T> {
 }
 
 pub type SeriesPage = Page<Series>;
+pub type RelatedSeriesPage = Page<RelatedSeries>;
 pub type EpisodesPage = Page<Episode>;
 pub type EntriesPage = Page<Entry>;
+
+pub type LocalizedTitle = (String, String);
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Titles {
+    pub canonical: String,
+    pub original: Option<String>,
+    pub romanized: Option<String>,
+    pub localized: Vec<LocalizedTitle>,
+    pub alternatives: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RelationType {
+    Sequel,
+    Prequel,
+    SideStory,
+    ParentStory,
+    Summary,
+    Alternative,
+    SpinOff,
+    Adaptation,
+    Character,
+    Other,
+}
+
+#[derive(Debug, Clone)]
+pub struct RelatedSeries {
+    pub series: Series,
+    pub relation: Option<RelationType>,
+}
+
+#[derive(Debug, Clone)]
+pub struct Spotlight {
+    pub series: Series,
+    pub media_resource: Option<MediaResource>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Collection {
+    pub id: String,
+    pub title: String,
+}
+
+#[derive(Debug, Clone)]
+pub enum Section {
+    Featured(Vec<Series>),
+    Spotlight(Spotlight),
+    Collection(Collection),
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WatchStatus {
@@ -54,7 +105,7 @@ pub struct Entry {
 #[derive(Debug, Clone)]
 pub struct Series {
     pub id: String,
-    pub title: String,
+    pub titles: Titles,
     pub poster_resource: Option<MediaResource>,
     pub synopsis: Option<String>,
     pub r#type: Option<String>,

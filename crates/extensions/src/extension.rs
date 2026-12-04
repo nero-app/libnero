@@ -10,10 +10,10 @@ use wasmtime_wasi::{ResourceTable, WasiCtx, WasiCtxView, WasiView};
 use wasmtime_wasi_http::{WasiHttpCtx, WasiHttpView};
 
 use crate::{
-    Extractor, Tracker,
+    Discover, Extractor, Tracker,
     types::{
-        EntriesPage, Entry, EntryDetails, EpisodesPage, FilterCategory, SearchFilter, Series,
-        SeriesPage, Video, WatchStatus,
+        EntriesPage, Entry, EntryDetails, EpisodesPage, FilterCategory, RelatedSeriesPage,
+        SearchFilter, Section, Series, SeriesPage, Video, WatchStatus,
     },
     wit::{ExtensionPre, since_v0_1_0_draft},
 };
@@ -88,6 +88,7 @@ pub struct WasmExtension {
     metadata: Arc<Metadata>,
     extension_ctx: Arc<ExtensionCtx>,
     supports_tracker: bool,
+    supports_discover: bool,
 }
 
 impl WasmExtension {
@@ -111,12 +112,14 @@ impl WasmExtension {
         }?;
 
         let supports_tracker = extension_pre.supports_tracker();
+        let supports_discover = extension_pre.supports_discover();
 
         Ok(Self {
             extension_pre,
             metadata: Arc::new(metadata),
             extension_ctx: Arc::new(extension_ctx),
             supports_tracker,
+            supports_discover,
         })
     }
 
@@ -147,6 +150,10 @@ impl WasmExtension {
 
     pub fn supports_tracker(&self) -> bool {
         self.supports_tracker
+    }
+
+    pub fn supports_discover(&self) -> bool {
+        self.supports_discover
     }
 
     fn identifier(&self) -> Option<String> {
@@ -193,6 +200,21 @@ impl Extractor for WasmExtension {
 
         let extension = self.extension_pre.instantiate(&mut store).await?;
         extension.get_series_info(store, series_id).await
+    }
+
+    #[tracing::instrument(skip(self), fields(extension = self.identifier()), err)]
+    async fn get_related_series(
+        &self,
+        series_id: &str,
+        cursor: Option<&str>,
+    ) -> Result<RelatedSeriesPage> {
+        let mut store = Store::new(
+            self.extension_pre.engine(),
+            WasmState::new(self.extension_ctx.clone()),
+        );
+
+        let extension = self.extension_pre.instantiate(&mut store).await?;
+        extension.get_related_series(store, series_id, cursor).await
     }
 
     #[tracing::instrument(skip(self), fields(extension = self.identifier()), err)]
@@ -276,5 +298,31 @@ impl Tracker for WasmExtension {
         );
         let extension = self.extension_pre.instantiate(&mut store).await?;
         extension.remove_entry(store, series_id).await
+    }
+}
+
+impl Discover for WasmExtension {
+    #[tracing::instrument(skip(self), fields(extension = self.identifier()), err)]
+    async fn get_sections(&self) -> Result<Vec<Section>> {
+        let mut store = Store::new(
+            self.extension_pre.engine(),
+            WasmState::new(self.extension_ctx.clone()),
+        );
+        let extension = self.extension_pre.instantiate(&mut store).await?;
+        extension.get_sections(store).await
+    }
+
+    #[tracing::instrument(skip(self), fields(extension = self.identifier()), err)]
+    async fn get_collection(
+        &self,
+        collection_id: &str,
+        cursor: Option<&str>,
+    ) -> Result<SeriesPage> {
+        let mut store = Store::new(
+            self.extension_pre.engine(),
+            WasmState::new(self.extension_ctx.clone()),
+        );
+        let extension = self.extension_pre.instantiate(&mut store).await?;
+        extension.get_collection(store, collection_id, cursor).await
     }
 }

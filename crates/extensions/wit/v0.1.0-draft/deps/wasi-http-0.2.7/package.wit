@@ -186,3 +186,4 @@ interface types {
 
   http-error-code: func(err: borrow<io-error>) -> option<error-code>;
 }
+

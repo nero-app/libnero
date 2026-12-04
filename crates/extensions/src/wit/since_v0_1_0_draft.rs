@@ -1,7 +1,8 @@
 use std::{str::FromStr, sync::LazyLock};
 
 use self::nero::extension::types::{
-    Episode, EpisodesPage, Filter, FilterCategory, SearchFilter, Series, SeriesPage, Video,
+    Episode, EpisodesPage, Filter, FilterCategory, RelatedSeries, RelatedSeriesPage, RelationType,
+    SearchFilter, Series, SeriesPage, Titles, Video,
 };
 
 use anyhow::Result;
@@ -22,13 +23,16 @@ use crate::{
     },
 };
 
+use discover::exports::nero::extension::discover::{Collection, Section, Spotlight};
 use tracker::exports::nero::extension::tracker::{EntriesPage, Entry, EntryDetails, WatchStatus};
 
 pub(super) type Tracker = tracker::exports::nero::extension::tracker::Guest;
 pub(super) type TrackerIndices = tracker::exports::nero::extension::tracker::GuestIndices;
+pub(super) type Discover = discover::exports::nero::extension::discover::Guest;
+pub(super) type DiscoverIndices = discover::exports::nero::extension::discover::GuestIndices;
 
 pub(crate) static VERSION: LazyLock<Version> =
-    LazyLock::new(|| Version::parse("0.1.0-draft-2026-10-15").expect("invalid version"));
+    LazyLock::new(|| Version::parse("0.1.0-draft-2026-12-04").expect("invalid version"));
 
 bindgen!({
     path: "./wit/v0.1.0-draft",
@@ -45,10 +49,23 @@ mod tracker {
 
     bindgen!({
         path: "./wit/v0.1.0-draft",
-        interfaces: "export nero:extension/tracker@0.1.0-draft-2026-10-15;",
+        interfaces: "export nero:extension/tracker@0.1.0-draft-2026-12-04;",
         exports: { default: async | tracing },
         with: {
-            "nero:extension/types@0.1.0-draft-2026-10-15": super::nero::extension::types,
+            "nero:extension/types@0.1.0-draft-2026-12-04": super::nero::extension::types,
+        },
+    });
+}
+
+mod discover {
+    use wasmtime::component::bindgen;
+
+    bindgen!({
+        path: "./wit/v0.1.0-draft",
+        interfaces: "export nero:extension/discover@0.1.0-draft-2026-12-04;",
+        exports: { default: async | tracing },
+        with: {
+            "nero:extension/types@0.1.0-draft-2026-12-04": super::nero::extension::types,
         },
     });
 }
@@ -116,6 +133,110 @@ impl TryFromWithStore<SeriesPage> for crate::types::SeriesPage {
     }
 }
 
+impl From<Titles> for crate::types::Titles {
+    fn from(titles: Titles) -> Self {
+        crate::types::Titles {
+            canonical: titles.canonical,
+            original: titles.original,
+            romanized: titles.romanized,
+            localized: titles.localized,
+            alternatives: titles.alternatives,
+        }
+    }
+}
+
+impl From<RelationType> for crate::types::RelationType {
+    fn from(relation: RelationType) -> Self {
+        match relation {
+            RelationType::Sequel => crate::types::RelationType::Sequel,
+            RelationType::Prequel => crate::types::RelationType::Prequel,
+            RelationType::SideStory => crate::types::RelationType::SideStory,
+            RelationType::ParentStory => crate::types::RelationType::ParentStory,
+            RelationType::Summary => crate::types::RelationType::Summary,
+            RelationType::Alternative => crate::types::RelationType::Alternative,
+            RelationType::SpinOff => crate::types::RelationType::SpinOff,
+            RelationType::Adaptation => crate::types::RelationType::Adaptation,
+            RelationType::Character => crate::types::RelationType::Character,
+            RelationType::Other => crate::types::RelationType::Other,
+        }
+    }
+}
+
+impl TryFromWithStore<RelatedSeries> for crate::types::RelatedSeries {
+    async fn try_from_with_store(
+        related: RelatedSeries,
+        store: &mut wasmtime::Store<WasmState>,
+    ) -> anyhow::Result<Self> {
+        Ok(crate::types::RelatedSeries {
+            series: related.series.try_into_with_store(store).await?,
+            relation: related.relation.map(Into::into),
+        })
+    }
+}
+
+impl TryFromWithStore<RelatedSeriesPage> for crate::types::RelatedSeriesPage {
+    async fn try_from_with_store(
+        page: RelatedSeriesPage,
+        store: &mut wasmtime::Store<WasmState>,
+    ) -> anyhow::Result<Self> {
+        let mut items = Vec::new();
+        for related in page.series {
+            items.push(related.try_into_with_store(store).await?);
+        }
+        Ok(crate::types::RelatedSeriesPage {
+            items,
+            cursor: page.cursor,
+        })
+    }
+}
+
+impl TryFromWithStore<Spotlight> for crate::types::Spotlight {
+    async fn try_from_with_store(
+        spotlight: Spotlight,
+        store: &mut wasmtime::Store<WasmState>,
+    ) -> anyhow::Result<Self> {
+        Ok(crate::types::Spotlight {
+            series: spotlight.series.try_into_with_store(store).await?,
+            media_resource: match spotlight.media_resource {
+                Some(mr) => Some(mr.try_into_with_store(store).await?),
+                None => None,
+            },
+        })
+    }
+}
+
+impl From<Collection> for crate::types::Collection {
+    fn from(collection: Collection) -> Self {
+        crate::types::Collection {
+            id: collection.id,
+            title: collection.title,
+        }
+    }
+}
+
+impl TryFromWithStore<Section> for crate::types::Section {
+    async fn try_from_with_store(
+        section: Section,
+        store: &mut wasmtime::Store<WasmState>,
+    ) -> anyhow::Result<Self> {
+        match section {
+            Section::Featured(series) => {
+                let mut items = Vec::with_capacity(series.len());
+                for item in series {
+                    items.push(item.try_into_with_store(store).await?);
+                }
+                Ok(crate::types::Section::Featured(items))
+            }
+            Section::Spotlight(spotlight) => Ok(crate::types::Section::Spotlight(
+                spotlight.try_into_with_store(store).await?,
+            )),
+            Section::Collection(collection) => {
+                Ok(crate::types::Section::Collection(collection.into()))
+            }
+        }
+    }
+}
+
 impl TryFromWithStore<Series> for crate::types::Series {
     async fn try_from_with_store(
         series: Series,
@@ -123,7 +244,7 @@ impl TryFromWithStore<Series> for crate::types::Series {
     ) -> anyhow::Result<Self> {
         Ok(crate::types::Series {
             id: series.id,
-            title: series.title,
+            titles: series.titles.into(),
             poster_resource: match series.poster_resource {
                 Some(mr) => Some(mr.try_into_with_store(store).await?),
                 None => None,

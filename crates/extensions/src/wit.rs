@@ -9,8 +9,8 @@ use wasmtime_wasi_http::{
 use crate::{
     extension::WasmState,
     types::{
-        EntriesPage, Entry, EntryDetails, EpisodesPage, FilterCategory, HttpRequest, SearchFilter,
-        Series, SeriesPage, Video, WatchStatus,
+        EntriesPage, Entry, EntryDetails, EpisodesPage, FilterCategory, HttpRequest,
+        RelatedSeriesPage, SearchFilter, Section, Series, SeriesPage, Video, WatchStatus,
     },
 };
 
@@ -108,7 +108,11 @@ impl ExtensionPre {
                     .ok()
                     .map(|indices| indices.load(&mut *store, &instance))
                     .transpose()?;
-                Ok(Extension::V0_1_0_DRAFT(extension, tracker))
+                let discover = since_v0_1_0_draft::DiscoverIndices::new(pre.instance_pre())
+                    .ok()
+                    .map(|indices| indices.load(&mut *store, &instance))
+                    .transpose()?;
+                Ok(Extension::V0_1_0_DRAFT(extension, tracker, discover))
             }
         }
     }
@@ -120,6 +124,14 @@ impl ExtensionPre {
             }
         }
     }
+
+    pub(super) fn supports_discover(&self) -> bool {
+        match self {
+            ExtensionPre::V0_1_0_DRAFT(pre) => {
+                since_v0_1_0_draft::DiscoverIndices::new(pre.instance_pre()).is_ok()
+            }
+        }
+    }
 }
 
 #[allow(non_camel_case_types)]
@@ -127,6 +139,7 @@ pub(super) enum Extension {
     V0_1_0_DRAFT(
         since_v0_1_0_draft::Extension,
         Option<since_v0_1_0_draft::Tracker>,
+        Option<since_v0_1_0_draft::Discover>,
     ),
 }
 
@@ -136,7 +149,7 @@ impl Extension {
         mut store: wasmtime::Store<WasmState>,
     ) -> Result<Vec<FilterCategory>> {
         match self {
-            Extension::V0_1_0_DRAFT(extension, _) => {
+            Extension::V0_1_0_DRAFT(extension, _, _) => {
                 let res = extension
                     .nero_extension_extractor()
                     .call_filters(&mut store)
@@ -156,7 +169,7 @@ impl Extension {
         filters: Vec<SearchFilter>,
     ) -> Result<SeriesPage> {
         match self {
-            Extension::V0_1_0_DRAFT(extension, _) => {
+            Extension::V0_1_0_DRAFT(extension, _, _) => {
                 let filters = filters.into_iter().map(Into::into).collect::<Vec<_>>();
 
                 let res = extension
@@ -176,7 +189,7 @@ impl Extension {
         series_id: &str,
     ) -> Result<Series> {
         match self {
-            Extension::V0_1_0_DRAFT(extension, _) => {
+            Extension::V0_1_0_DRAFT(extension, _, _) => {
                 let res = extension
                     .nero_extension_extractor()
                     .call_get_series_info(&mut store, series_id)
@@ -188,6 +201,67 @@ impl Extension {
         }
     }
 
+    pub(super) async fn get_related_series(
+        &self,
+        mut store: wasmtime::Store<WasmState>,
+        series_id: &str,
+        cursor: Option<&str>,
+    ) -> Result<RelatedSeriesPage> {
+        match self {
+            Extension::V0_1_0_DRAFT(extension, _, _) => {
+                let res = extension
+                    .nero_extension_extractor()
+                    .call_get_related_series(&mut store, series_id, cursor)
+                    .await?
+                    .map_err(|err| anyhow!("{err}"))?;
+
+                res.try_into_with_store(&mut store).await
+            }
+        }
+    }
+
+    pub(super) async fn get_sections(
+        &self,
+        mut store: wasmtime::Store<WasmState>,
+    ) -> Result<Vec<Section>> {
+        match self {
+            Extension::V0_1_0_DRAFT(_, _, Some(discover)) => {
+                let sections = discover
+                    .call_get_sections(&mut store)
+                    .await?
+                    .map_err(|error| anyhow!("{error}"))?;
+                let mut items = Vec::with_capacity(sections.len());
+                for section in sections {
+                    items.push(section.try_into_with_store(&mut store).await?);
+                }
+                Ok(items)
+            }
+            Extension::V0_1_0_DRAFT(_, _, None) => {
+                anyhow::bail!("extension does not export discover")
+            }
+        }
+    }
+
+    pub(super) async fn get_collection(
+        &self,
+        mut store: wasmtime::Store<WasmState>,
+        collection_id: &str,
+        cursor: Option<&str>,
+    ) -> Result<SeriesPage> {
+        match self {
+            Extension::V0_1_0_DRAFT(_, _, Some(discover)) => {
+                let result = discover
+                    .call_get_collection(&mut store, collection_id, cursor)
+                    .await?
+                    .map_err(|error| anyhow!("{error}"))?;
+                result.try_into_with_store(&mut store).await
+            }
+            Extension::V0_1_0_DRAFT(_, _, None) => {
+                anyhow::bail!("extension does not export discover")
+            }
+        }
+    }
+
     pub(super) async fn get_series_episodes(
         &self,
         mut store: wasmtime::Store<WasmState>,
@@ -195,7 +269,7 @@ impl Extension {
         cursor: Option<&str>,
     ) -> Result<EpisodesPage> {
         match self {
-            Extension::V0_1_0_DRAFT(extension, _) => {
+            Extension::V0_1_0_DRAFT(extension, _, _) => {
                 let res = extension
                     .nero_extension_extractor()
                     .call_get_series_episodes(&mut store, series_id, cursor)
@@ -214,7 +288,7 @@ impl Extension {
         episode_id: &str,
     ) -> Result<Vec<Video>> {
         match self {
-            Extension::V0_1_0_DRAFT(extension, _) => {
+            Extension::V0_1_0_DRAFT(extension, _, _) => {
                 let res = extension
                     .nero_extension_extractor()
                     .call_get_series_videos(&mut store, series_id, episode_id)
@@ -237,14 +311,14 @@ impl Extension {
         cursor: Option<&str>,
     ) -> Result<EntriesPage> {
         match self {
-            Extension::V0_1_0_DRAFT(_, Some(tracker)) => {
+            Extension::V0_1_0_DRAFT(_, Some(tracker), _) => {
                 let result = tracker
                     .call_list_entries(&mut store, status.into(), cursor)
                     .await?
                     .map_err(|error| anyhow!("{error}"))?;
                 result.try_into_with_store(&mut store).await
             }
-            Extension::V0_1_0_DRAFT(_, None) => anyhow::bail!("extension does not export tracker"),
+            Extension::V0_1_0_DRAFT(_, None, _) => anyhow::bail!("extension does not export tracker"),
         }
     }
 
@@ -254,7 +328,7 @@ impl Extension {
         series_id: &str,
     ) -> Result<Option<Entry>> {
         match self {
-            Extension::V0_1_0_DRAFT(_, Some(tracker)) => {
+            Extension::V0_1_0_DRAFT(_, Some(tracker), _) => {
                 let result = tracker
                     .call_get_entry(&mut store, series_id)
                     .await?
@@ -264,7 +338,7 @@ impl Extension {
                     None => Ok(None),
                 }
             }
-            Extension::V0_1_0_DRAFT(_, None) => anyhow::bail!("extension does not export tracker"),
+            Extension::V0_1_0_DRAFT(_, None, _) => anyhow::bail!("extension does not export tracker"),
         }
     }
 
@@ -276,14 +350,14 @@ impl Extension {
         details: EntryDetails,
     ) -> Result<Entry> {
         match self {
-            Extension::V0_1_0_DRAFT(_, Some(tracker)) => {
+            Extension::V0_1_0_DRAFT(_, Some(tracker), _) => {
                 let result = tracker
                     .call_save_entry(&mut store, series_id, status.into(), &details.into())
                     .await?
                     .map_err(|error| anyhow!("{error}"))?;
                 result.try_into_with_store(&mut store).await
             }
-            Extension::V0_1_0_DRAFT(_, None) => anyhow::bail!("extension does not export tracker"),
+            Extension::V0_1_0_DRAFT(_, None, _) => anyhow::bail!("extension does not export tracker"),
         }
     }
 
@@ -293,11 +367,11 @@ impl Extension {
         series_id: &str,
     ) -> Result<()> {
         match self {
-            Extension::V0_1_0_DRAFT(_, Some(tracker)) => tracker
+            Extension::V0_1_0_DRAFT(_, Some(tracker), _) => tracker
                 .call_remove_entry(&mut store, series_id)
                 .await?
                 .map_err(|error| anyhow!("{error}")),
-            Extension::V0_1_0_DRAFT(_, None) => anyhow::bail!("extension does not export tracker"),
+            Extension::V0_1_0_DRAFT(_, None, _) => anyhow::bail!("extension does not export tracker"),
         }
     }
 }

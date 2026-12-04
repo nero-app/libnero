@@ -14,8 +14,8 @@ use anyhow::Result;
 
 use crate::{
     types::{
-        EntriesPage, Entry, EntryDetails, EpisodesPage, FilterCategory, SearchFilter, Series,
-        SeriesPage, Video, WatchStatus,
+        EntriesPage, Entry, EntryDetails, EpisodesPage, FilterCategory, RelatedSeriesPage,
+        SearchFilter, Section, Series, SeriesPage, Video, WatchStatus,
     },
     wit::TryIntoWithStore,
 };
@@ -33,6 +33,12 @@ pub trait Extractor {
     fn get_series_info(&self, series_id: &str)
     -> impl std::future::Future<Output = Result<Series>>;
 
+    fn get_related_series(
+        &self,
+        series_id: &str,
+        cursor: Option<&str>,
+    ) -> impl std::future::Future<Output = Result<RelatedSeriesPage>>;
+
     fn get_series_episodes(
         &self,
         series_id: &str,
@@ -44,6 +50,16 @@ pub trait Extractor {
         series_id: &str,
         episode_id: &str,
     ) -> impl std::future::Future<Output = Result<Vec<Video>>>;
+}
+
+pub trait Discover {
+    fn get_sections(&self) -> impl std::future::Future<Output = Result<Vec<Section>>>;
+
+    fn get_collection(
+        &self,
+        collection_id: &str,
+        cursor: Option<&str>,
+    ) -> impl std::future::Future<Output = Result<SeriesPage>>;
 }
 
 pub trait Tracker {
