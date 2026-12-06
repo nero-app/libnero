@@ -5,8 +5,12 @@ use axum::{
     extract::{Path, State},
     response::Response,
 };
+#[cfg(feature = "torrent")]
+use http::header::CONTENT_TYPE;
 use http::header::HOST;
 
+#[cfg(feature = "torrent")]
+use crate::torrent::TorrentSource;
 use crate::{
     ServerState,
     error::Error,
@@ -35,7 +39,14 @@ pub(crate) async fn handle_media_request(
 
     let response = match resource {
         Resource::Http(stored_request) => {
-            handle_http_request(state, stored_request, incoming_request).await
+            handle_http_request(
+                state,
+                #[cfg(feature = "torrent")]
+                resource_id,
+                stored_request,
+                incoming_request,
+            )
+            .await
         }
         #[cfg(feature = "torrent")]
         Resource::Torrent(source) => {
@@ -52,9 +63,13 @@ pub(crate) async fn handle_media_request(
 )]
 async fn handle_http_request(
     state: Arc<ServerState>,
+    #[cfg(feature = "torrent")] resource_id: String,
     mut stored_request: Box<crate::HttpRequest>,
     incoming_request: axum::extract::Request,
 ) -> Result<Response, Error> {
+    #[cfg(feature = "torrent")]
+    let original_request = stored_request.clone();
+
     for (name, value) in incoming_request.headers() {
         if name == HOST {
             continue;
@@ -71,13 +86,29 @@ async fn handle_http_request(
     let response = state.http_client.execute(request).await?;
 
     let status = response.status();
-    tracing::debug!(status = status.as_u16(), "received HTTP response");
+    tracing::debug!(
+        status = status.as_u16(),
+        content_type = ?response.headers().get(http::header::CONTENT_TYPE),
+        "received HTTP response"
+    );
     if status.is_client_error() || status.is_server_error() {
         tracing::warn!(
             status = status.as_u16(),
             "upstream returned an unsuccessful status"
         );
     }
+
+    #[cfg(feature = "torrent")]
+    if status.is_success() && is_torrent_response(response.url(), response.headers()) {
+        tracing::debug!("detected torrent over HTTP; delegating to torrent handler");
+        return super::torrent::handle_torrent_resource(
+            state,
+            resource_id,
+            TorrentSource::Http(original_request),
+        )
+        .await;
+    }
+
     let mut headers = response.headers().clone();
     headers.remove_hop_by_hop_headers();
 
@@ -86,4 +117,27 @@ async fn handle_http_request(
     *response.headers_mut() = headers;
 
     Ok(response)
+}
+
+#[cfg(feature = "torrent")]
+fn is_torrent_response(url: &url::Url, headers: &http::HeaderMap) -> bool {
+    if let Some(content_type) = headers
+        .get(CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+    {
+        let mime = content_type
+            .split(';')
+            .next()
+            .unwrap_or("")
+            .trim()
+            .to_ascii_lowercase();
+        if mime == "application/x-bittorrent" {
+            return true;
+        }
+    }
+
+    url.path()
+        .rsplit('.')
+        .next()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("torrent"))
 }
