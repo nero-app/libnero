@@ -12,7 +12,7 @@ use wasmtime::{
     Engine,
     component::{Linker, Resource, bindgen},
 };
-use wasmtime_wasi_http::{WasiHttpView, types::HostOutgoingRequest};
+use wasmtime_wasi_http::{WasiHttpView, p2::types::HostOutgoingRequest};
 
 use crate::{
     TryIntoWithStore,
@@ -40,7 +40,7 @@ bindgen!({
     imports: { default: async | trappable, },
     exports: { default: async | tracing },
     with: {
-        "wasi:http/types/outgoing-request": wasmtime_wasi_http::types::HostOutgoingRequest,
+        "wasi:http/types.outgoing-request": wasmtime_wasi_http::p2::types::HostOutgoingRequest,
     },
 });
 
@@ -73,7 +73,7 @@ mod discover {
 pub(crate) fn linker(engine: &Engine, ctx: &ExtensionCtx) -> Result<Linker<WasmState>> {
     let mut linker = Linker::<WasmState>::new(engine);
     wasmtime_wasi::p2::add_to_linker_async(&mut linker)?;
-    wasmtime_wasi_http::add_only_http_to_linker_async(&mut linker)?;
+    wasmtime_wasi_http::p2::add_only_http_to_linker_async(&mut linker)?;
     nero_wasi_logging::add_to_linker(&mut linker)?;
     if ctx.keyvalue.is_some() {
         nero_keyvalue_ttl::add_to_linker(&mut linker)?;
@@ -313,8 +313,7 @@ impl TryFromWithStore<Resource<HostOutgoingRequest>> for HostOutgoingRequest {
         resource: Resource<HostOutgoingRequest>,
         store: &mut wasmtime::Store<WasmState>,
     ) -> anyhow::Result<Self> {
-        let table = store.data_mut().table();
-        let outgoing_request = table.delete(resource)?;
+        let outgoing_request = store.data_mut().http().table.delete(resource)?;
         Ok(outgoing_request)
     }
 }

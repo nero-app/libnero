@@ -6,8 +6,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-use anyhow::Result;
 use tokio::sync::{Notify, watch};
+use wasmtime::Result;
 use wasmtime::component::{HasData, Resource, ResourceTable, ResourceTableError};
 use wasmtime_wasi::p2::{DynPollable, Pollable, subscribe};
 
@@ -21,11 +21,11 @@ mod generated {
         with: {
             "wasi:io": wasmtime_wasi::p2::bindings::io,
             "wasi:clocks": wasmtime_wasi::p2::bindings::clocks,
-            "nero:portal/interaction/progress": crate::Progress,
-            "nero:portal/callback/listener": crate::Listener,
+            "nero:portal/interaction.progress": crate::Progress,
+            "nero:portal/callback.listener": crate::Listener,
         },
         trappable_error_type: {
-            "nero:portal/callback/listen-error" => crate::ListenError,
+            "nero:portal/callback.listen-error" => crate::ListenError,
         },
     });
 }
@@ -215,7 +215,7 @@ impl portal::interaction::Host for Portal<'_> {
     async fn request_selection(&mut self, request: SelectionRequest) -> Result<Option<Vec<u32>>> {
         tracing::trace!("call");
         if request.choices.is_empty() {
-            anyhow::bail!("selection requests must contain at least one choice");
+            wasmtime::bail!("selection requests must contain at least one choice");
         }
 
         let answer = self.ctx.interaction.request_selection(request).await;
@@ -260,7 +260,7 @@ impl portal::interaction::HostProgress for Portal<'_> {
                 .interaction
                 .begin_progress(title, cancellable, Cancel(Arc::clone(&cancel)))
         else {
-            anyhow::bail!("progress request was rejected by the host");
+            wasmtime::bail!("progress request was rejected by the host");
         };
 
         let progress = self.table.push(Progress { handle, cancel })?;

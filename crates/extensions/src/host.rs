@@ -45,7 +45,6 @@ impl Default for WasmHost {
         Self {
             engine: {
                 let mut config = wasmtime::Config::new();
-                config.async_support(true);
                 config.wasm_component_model(true);
                 wasmtime::Engine::new(&config).unwrap()
             },
@@ -76,7 +75,7 @@ impl WasmHost {
         &self,
         wasm_bytes: &[u8],
         options: ExtensionOptions,
-    ) -> wasmtime::Result<WasmExtension> {
+    ) -> anyhow::Result<WasmExtension> {
         tracing::debug!(
             keyvalue = options.ctx.keyvalue.is_some(),
             portal = options.ctx.portal.is_some(),
@@ -93,7 +92,8 @@ impl WasmHost {
         let version = WasmExtension::get_version(wasm_bytes)?;
         tracing::Span::current().record("wit_version", tracing::field::display(&version));
         tracing::debug!("compiling component");
-        let component = Component::new(&self.engine, wasm_bytes)?;
+        let component =
+            Component::new(&self.engine, wasm_bytes).map_err(|error| anyhow::anyhow!("{error}"))?;
         tracing::debug!("component compiled");
 
         let extension = WasmExtension::instantiate(version, &component, metadata, options.into())?;

@@ -1,7 +1,7 @@
 use anyhow::{Result, anyhow};
 use http_body_util::BodyExt;
 use wasmtime::{Engine, Store};
-use wasmtime_wasi_http::{
+use wasmtime_wasi_http::p2::{
     bindings::http::types::{Method, Scheme},
     types::HostOutgoingRequest,
 };
@@ -69,7 +69,7 @@ impl IntoHttpRequest for HostOutgoingRequest {
         };
         let mut builder = http::Request::builder().method(http_method).uri(uri);
         if let Some(headers) = builder.headers_mut() {
-            *headers = self.headers.clone();
+            *headers = self.headers.into();
         }
         let bytes = match self.body {
             Some(body) => {

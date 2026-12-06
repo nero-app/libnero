@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use anyhow::{Context, Result, anyhow};
+use anyhow::{Result, anyhow};
 use nero_keyvalue_ttl::{KeyValueTTL, KeyValueTTLCtx, KeyValueTTLView};
 use nero_portal::{Portal, PortalCtx, PortalView};
 use semver::Version;
@@ -52,12 +52,12 @@ impl WasiView for WasmState {
 }
 
 impl WasiHttpView for WasmState {
-    fn ctx(&mut self) -> &mut WasiHttpCtx {
-        &mut self.http_ctx
-    }
-
-    fn table(&mut self) -> &mut ResourceTable {
-        &mut self.table
+    fn http(&mut self) -> wasmtime_wasi_http::WasiHttpCtxView<'_> {
+        wasmtime_wasi_http::WasiHttpCtxView {
+            ctx: &mut self.http_ctx,
+            table: &mut self.table,
+            hooks: Default::default(),
+        }
     }
 }
 
@@ -101,9 +101,11 @@ impl WasmExtension {
         let extension_pre = match version {
             v if v == *since_v0_1_0_draft::VERSION => {
                 let linker = since_v0_1_0_draft::linker(component.engine(), &extension_ctx)?;
-                let pre = linker.instantiate_pre(component).context(
-                    "extension imports are incompatible with the configured host capabilities",
-                )?;
+                let pre = linker.instantiate_pre(component).map_err(|err| {
+                    anyhow!(
+                        "extension imports are incompatible with the configured host capabilities: {err}"
+                    )
+                })?;
                 Ok(ExtensionPre::V0_1_0_DRAFT(
                     since_v0_1_0_draft::ExtensionPre::new(pre)?,
                 ))

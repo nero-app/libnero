@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use anyhow::Result;
+use wasmtime::Result;
 use wasmtime::component::{HasData, Resource, ResourceTable, ResourceTableError};
 
 pub use self::keyvalue_ttl::store::KeyResponse;
@@ -13,10 +13,10 @@ mod generated {
         world: "nero:keyvalue-ttl/imports",
         imports: { default: async | trappable | tracing },
         with: {
-            "nero:keyvalue-ttl/store/bucket": crate::OpenBucket,
+            "nero:keyvalue-ttl/store.bucket": crate::OpenBucket,
         },
         trappable_error_type: {
-            "nero:keyvalue-ttl/store/error" => crate::Error,
+            "nero:keyvalue-ttl/store.error" => crate::Error,
         },
     });
 }
