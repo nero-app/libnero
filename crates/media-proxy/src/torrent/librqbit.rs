@@ -161,7 +161,7 @@ impl TorrentBackend for RqbitTorrentBackend {
 
         let torrent_id = TorrentIdOrHash::Id(torrent_id.parse()?);
 
-        let mut stream = self.api.api_stream(torrent_id, file_index)?;
+        let mut stream = self.api.api_stream(torrent_id, file_index).await?;
 
         let total_len = stream.len();
         tracing::trace!(total_len, "opened torrent file stream");
