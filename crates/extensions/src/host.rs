@@ -1,5 +1,3 @@
-use std::path::Path;
-
 use wasm_metadata::{Metadata, Payload};
 use wasmtime::{Engine, component::Component};
 
@@ -56,14 +54,13 @@ impl Default for WasmHost {
 }
 
 impl WasmHost {
-    #[tracing::instrument(skip_all, fields(path = %path.as_ref().display()), err)]
-    pub fn inspect(path: impl AsRef<Path>) -> anyhow::Result<Metadata> {
+    #[tracing::instrument(skip_all, fields(bytes = bytes.len()), err)]
+    pub fn inspect(bytes: &[u8]) -> anyhow::Result<Metadata> {
         tracing::debug!("inspecting component");
-        let bytes = std::fs::read(path)?;
 
-        match Payload::from_binary(&bytes)? {
+        match Payload::from_binary(bytes)? {
             Payload::Component { metadata, .. } => {
-                tracing::debug!(bytes = bytes.len(), "component inspected");
+                tracing::debug!("component inspected");
                 Ok(metadata)
             }
             Payload::Module(_) => anyhow::bail!("unsupported wasm module"),
@@ -72,34 +69,31 @@ impl WasmHost {
 
     #[tracing::instrument(
         skip_all,
-        fields(path = %path.as_ref().display(), extension, wit_version),
+        fields(bytes = wasm_bytes.len(), extension, wit_version),
         err
     )]
-    pub fn load_extension<P: AsRef<Path>>(
+    pub fn load_extension(
         &self,
-        path: P,
+        wasm_bytes: &[u8],
         options: ExtensionOptions,
     ) -> wasmtime::Result<WasmExtension> {
-        let path = path.as_ref();
         tracing::debug!(
             keyvalue = options.ctx.keyvalue.is_some(),
             portal = options.ctx.portal.is_some(),
             "loading extension"
         );
 
-        let wasm_bytes = std::fs::read(path)?;
-        tracing::debug!(bytes = wasm_bytes.len(), "component read");
-        let metadata = match Payload::from_binary(&wasm_bytes)? {
+        let metadata = match Payload::from_binary(wasm_bytes)? {
             Payload::Component { metadata, .. } => metadata,
             Payload::Module(..) => anyhow::bail!("unsupported wasm module"),
         };
         if let (Some(name), Some(version)) = (&metadata.name, &metadata.version) {
             tracing::Span::current().record("extension", format!("{name}@{version}"));
         }
-        let version = WasmExtension::get_version(&wasm_bytes)?;
+        let version = WasmExtension::get_version(wasm_bytes)?;
         tracing::Span::current().record("wit_version", tracing::field::display(&version));
         tracing::debug!("compiling component");
-        let component = Component::new(&self.engine, &wasm_bytes)?;
+        let component = Component::new(&self.engine, wasm_bytes)?;
         tracing::debug!("component compiled");
 
         let extension = WasmExtension::instantiate(version, &component, metadata, options.into())?;
