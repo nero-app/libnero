@@ -91,7 +91,9 @@ async fn handle_http_request(
     }
 
     #[cfg(feature = "torrent")]
-    if status.is_success() && is_torrent_response(response.url(), response.headers()) {
+    if status.is_success()
+        && crate::torrent::is_torrent_response(response.url(), response.headers())
+    {
         tracing::debug!("detected torrent over HTTP; delegating to torrent handler");
         return super::torrent::handle_torrent_resource(
             state,
@@ -127,27 +129,4 @@ async fn handle_http_request(
     *response.headers_mut() = headers;
 
     Ok(response)
-}
-
-#[cfg(feature = "torrent")]
-fn is_torrent_response(url: &url::Url, headers: &http::HeaderMap) -> bool {
-    if let Some(content_type) = headers
-        .get(CONTENT_TYPE)
-        .and_then(|value| value.to_str().ok())
-    {
-        let mime = content_type
-            .split(';')
-            .next()
-            .unwrap_or("")
-            .trim()
-            .to_ascii_lowercase();
-        if mime == "application/x-bittorrent" {
-            return true;
-        }
-    }
-
-    url.path()
-        .rsplit('.')
-        .next()
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("torrent"))
 }

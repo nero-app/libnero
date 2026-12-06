@@ -57,3 +57,25 @@ pub trait TorrentBackend: Send + Sync {
 pub trait TorrentFileSelector: Send + Sync {
     async fn select(&self, files: &[TorrentFile]) -> Result<Vec<usize>>;
 }
+
+pub(crate) fn is_torrent_response(url: &url::Url, headers: &http::HeaderMap) -> bool {
+    if let Some(content_type) = headers
+        .get(http::header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+    {
+        let mime = content_type
+            .split(';')
+            .next()
+            .unwrap_or("")
+            .trim()
+            .to_ascii_lowercase();
+        if mime == "application/x-bittorrent" {
+            return true;
+        }
+    }
+
+    url.path()
+        .rsplit('.')
+        .next()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("torrent"))
+}
