@@ -1,4 +1,5 @@
 mod error;
+mod hls;
 pub mod resources;
 mod routes;
 #[cfg(feature = "torrent")]
@@ -35,6 +36,7 @@ pub(crate) struct ServerState {
     torrent_file_selector: Option<Arc<dyn torrent::TorrentFileSelector>>,
 
     resources: RwLock<HashMap<String, Resource>>,
+    hls: RwLock<hls::HlsRegistry>,
 
     #[cfg(feature = "torrent")]
     active_torrents: RwLock<HashMap<String, Torrent>>,
@@ -50,6 +52,7 @@ impl MediaProxy {
         let state = ServerState {
             http_client,
             resources: RwLock::new(HashMap::new()),
+            hls: RwLock::new(hls::HlsRegistry::default()),
         };
 
         Self {
@@ -65,6 +68,7 @@ impl MediaProxy {
             torrent_file_selector: config.torrent_file_selector,
 
             resources: RwLock::new(HashMap::new()),
+            hls: RwLock::new(hls::HlsRegistry::default()),
             active_torrents: RwLock::new(HashMap::new()),
         };
 
@@ -92,6 +96,7 @@ impl MediaProxy {
             self.release_torrent(&id).await;
         }
 
+        self.state.hls.write().await.remove(&id);
         self.state
             .resources
             .write()
@@ -104,6 +109,7 @@ impl MediaProxy {
     #[tracing::instrument(level = "debug", skip_all, fields(resource_id = id))]
     pub async fn unregister(&self, id: &str) -> Option<Resource> {
         let resource = self.state.resources.write().await.remove(id);
+        self.state.hls.write().await.remove(id);
 
         #[cfg(feature = "torrent")]
         self.release_torrent(id).await;
@@ -129,7 +135,16 @@ impl MediaProxy {
     }
 
     pub fn router(&self) -> Router {
-        let base = Router::new().route("/media/{resource_id}", get(handle_media_request));
+        let base = Router::new()
+            .route("/media/{resource_id}", get(handle_media_request))
+            .route(
+                "/media/{resource_id}/hls/playlist/{entry_id}",
+                get(routes::handle_hls_playlist_request),
+            )
+            .route(
+                "/media/{resource_id}/hls/segment/{entry_id}",
+                get(routes::handle_hls_segment_request),
+            );
 
         #[cfg(feature = "torrent")]
         let base = base.route(

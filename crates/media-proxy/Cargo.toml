@@ -10,6 +10,7 @@ axum = "0.8.6"
 bytes = { workspace = true }
 http = { workspace = true }
 librqbit = { version = "8.1.1", optional = true }
+m3u8-rs = "6.0.1"
 reqwest = { version = "0.12.23", features = ["stream"] }
 serde = { workspace = true }
 thiserror = "2.0.17"

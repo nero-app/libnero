@@ -5,15 +5,14 @@ use axum::{
     extract::{Path, State},
     response::Response,
 };
-#[cfg(feature = "torrent")]
-use http::header::CONTENT_TYPE;
-use http::header::HOST;
+use http::header::{CONTENT_TYPE, HOST};
 
 #[cfg(feature = "torrent")]
 use crate::torrent::TorrentSource;
 use crate::{
     ServerState,
     error::Error,
+    hls,
     resources::Resource,
     utils::{HopByHopHeadersExt, IntoReqwestRequest},
 };
@@ -39,14 +38,7 @@ pub(crate) async fn handle_media_request(
 
     let response = match resource {
         Resource::Http(stored_request) => {
-            handle_http_request(
-                state,
-                #[cfg(feature = "torrent")]
-                resource_id,
-                stored_request,
-                incoming_request,
-            )
-            .await
+            handle_http_request(state, resource_id, stored_request, incoming_request).await
         }
         #[cfg(feature = "torrent")]
         Resource::Torrent(source) => {
@@ -63,7 +55,7 @@ pub(crate) async fn handle_media_request(
 )]
 async fn handle_http_request(
     state: Arc<ServerState>,
-    #[cfg(feature = "torrent")] resource_id: String,
+    resource_id: String,
     mut stored_request: Box<crate::HttpRequest>,
     incoming_request: axum::extract::Request,
 ) -> Result<Response, Error> {
@@ -88,7 +80,7 @@ async fn handle_http_request(
     let status = response.status();
     tracing::debug!(
         status = status.as_u16(),
-        content_type = ?response.headers().get(http::header::CONTENT_TYPE),
+        content_type = ?response.headers().get(CONTENT_TYPE),
         "received HTTP response"
     );
     if status.is_client_error() || status.is_server_error() {
@@ -107,6 +99,24 @@ async fn handle_http_request(
             TorrentSource::Http(original_request),
         )
         .await;
+    }
+
+    if status.is_success() && hls::is_hls_response(response.url(), response.headers()) {
+        let final_url = response.url().clone();
+        let body = response.text().await?;
+        let rewritten = {
+            let mut hls_reg = state.hls.write().await;
+            let table = hls_reg.table_mut(&resource_id);
+            hls::rewrite_playlist(&body, &final_url, &resource_id, table)
+        };
+
+        let mut res = Response::new(Body::from(rewritten));
+        *res.status_mut() = status;
+        res.headers_mut().insert(
+            CONTENT_TYPE,
+            http::HeaderValue::from_static("application/vnd.apple.mpegurl"),
+        );
+        return Ok(res);
     }
 
     let mut headers = response.headers().clone();
