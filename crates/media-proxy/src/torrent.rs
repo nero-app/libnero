@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use anyhow::Result;
 use http::{Request, Response};
 
+use crate::stats::TorrentStats;
 use crate::HttpRequest;
 
 #[derive(Clone, Debug)]
@@ -51,6 +52,10 @@ pub trait TorrentBackend: Send + Sync {
     ) -> Result<Response<axum::body::Body>>;
 
     async fn cancel_torrent(&self, torrent: &str) -> Result<()>;
+
+    async fn stats(&self, _torrent_id: &str) -> Result<Option<TorrentStats>> {
+        Ok(None)
+    }
 }
 
 #[async_trait::async_trait]

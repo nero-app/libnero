@@ -63,6 +63,12 @@ pub(crate) async fn handle_hls_segment_request(
     let mut headers = response.headers().clone();
     headers.remove_hop_by_hop_headers();
 
+    let tracker = state.stats.write().await.get_or_create(&resource_id);
+    tracker.record_segment();
+    if let Some(len) = response.content_length() {
+        tracker.record_bytes(len);
+    }
+
     let mut res = Response::new(Body::from_stream(response.bytes_stream()));
     *res.status_mut() = status;
     *res.headers_mut() = headers;

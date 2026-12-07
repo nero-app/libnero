@@ -124,6 +124,12 @@ async fn handle_http_request(
     let mut headers = response.headers().clone();
     headers.remove_hop_by_hop_headers();
 
+    let tracker = state.stats.write().await.get_or_create(&resource_id);
+    if let Some(len) = response.content_length() {
+        tracker.set_total_bytes(len);
+        tracker.record_bytes(len);
+    }
+
     let mut response = Response::new(Body::from_stream(response.bytes_stream()));
     *response.status_mut() = status;
     *response.headers_mut() = headers;

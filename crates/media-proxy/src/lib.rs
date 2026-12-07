@@ -2,6 +2,7 @@ mod error;
 mod hls;
 pub mod resources;
 mod routes;
+pub mod stats;
 #[cfg(feature = "torrent")]
 pub mod torrent;
 pub mod utils;
@@ -37,6 +38,7 @@ pub(crate) struct ServerState {
 
     resources: RwLock<HashMap<String, Resource>>,
     hls: RwLock<hls::HlsRegistry>,
+    stats: RwLock<stats::StatsRegistry>,
 
     #[cfg(feature = "torrent")]
     active_torrents: RwLock<HashMap<String, Torrent>>,
@@ -53,6 +55,7 @@ impl MediaProxy {
             http_client,
             resources: RwLock::new(HashMap::new()),
             hls: RwLock::new(hls::HlsRegistry::default()),
+            stats: RwLock::new(stats::StatsRegistry::default()),
         };
 
         Self {
@@ -69,6 +72,7 @@ impl MediaProxy {
 
             resources: RwLock::new(HashMap::new()),
             hls: RwLock::new(hls::HlsRegistry::default()),
+            stats: RwLock::new(stats::StatsRegistry::default()),
             active_torrents: RwLock::new(HashMap::new()),
         };
 
@@ -97,6 +101,7 @@ impl MediaProxy {
         }
 
         self.state.hls.write().await.remove(&id);
+        self.state.stats.write().await.remove(&id);
         self.state
             .resources
             .write()
@@ -110,12 +115,45 @@ impl MediaProxy {
     pub async fn unregister(&self, id: &str) -> Option<Resource> {
         let resource = self.state.resources.write().await.remove(id);
         self.state.hls.write().await.remove(id);
+        self.state.stats.write().await.remove(id);
 
         #[cfg(feature = "torrent")]
         self.release_torrent(id).await;
 
         tracing::debug!(found = resource.is_some(), "media resource unregistered");
         resource
+    }
+
+    pub async fn stats(&self, id: &str) -> Option<stats::MediaStats> {
+        #[cfg(feature = "torrent")]
+        {
+            let torrent_id = self
+                .state
+                .active_torrents
+                .read()
+                .await
+                .get(id)
+                .map(|torrent| torrent.id.clone());
+
+            if let Some(torrent_id) = torrent_id {
+                return match self.state.torrent_backend.stats(&torrent_id).await {
+                    Ok(Some(stats)) => Some(stats::MediaStats::Torrent(stats)),
+                    Ok(None) => None,
+                    Err(error) => {
+                        tracing::debug!(%error, %torrent_id, "failed to read torrent stats");
+                        None
+                    }
+                };
+            }
+        }
+
+        let tracker = self.state.stats.read().await.get(id)?;
+        let is_hls = self.state.hls.read().await.contains(id);
+        if is_hls {
+            Some(stats::MediaStats::Hls(tracker.hls_stats()))
+        } else {
+            Some(stats::MediaStats::Http(tracker.http_stats()))
+        }
     }
 
     #[cfg(feature = "torrent")]

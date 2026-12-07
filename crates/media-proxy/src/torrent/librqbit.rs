@@ -242,4 +242,73 @@ impl TorrentBackend for RqbitTorrentBackend {
 
         Ok(())
     }
+
+    async fn stats(&self, torrent_id: &str) -> Result<Option<crate::stats::TorrentStats>> {
+        use librqbit::api::TorrentIdOrHash;
+        use librqbit::TorrentStatsState;
+
+        let idx = TorrentIdOrHash::Id(torrent_id.parse()?);
+        let stats = match self.api.api_stats_v1(idx) {
+            Ok(stats) => stats,
+            Err(_) => return Ok(None),
+        };
+
+        let state = match stats.state {
+            TorrentStatsState::Initializing { .. } => crate::stats::TorrentState::Initializing,
+            TorrentStatsState::Live => crate::stats::TorrentState::Live,
+            TorrentStatsState::Paused => crate::stats::TorrentState::Paused,
+            TorrentStatsState::Error => crate::stats::TorrentState::Error,
+        };
+
+        let (
+            download_bytes_per_sec,
+            upload_bytes_per_sec,
+            peers_live,
+            peers_connecting,
+            peers_queued,
+            peers_dead,
+            peers_seen,
+            average_piece_download_ms,
+            time_remaining,
+        ) = match stats.live {
+            Some(live) => {
+                let dl = (live.download_speed.mbps * 1_000_000.0 / 8.0).max(0.0) as u64;
+                let ul = (live.upload_speed.mbps * 1_000_000.0 / 8.0).max(0.0) as u64;
+                let peers = live.snapshot.peer_stats;
+                let piece_ms = live
+                    .average_piece_download_time
+                    .map(|d| d.as_millis() as u64);
+                let eta = live.time_remaining.map(|d| d.to_string());
+                (
+                    dl,
+                    ul,
+                    peers.live,
+                    peers.connecting,
+                    peers.queued,
+                    peers.dead,
+                    peers.seen,
+                    piece_ms,
+                    eta,
+                )
+            }
+            None => (0, 0, 0, 0, 0, 0, 0, None, None),
+        };
+
+        Ok(Some(crate::stats::TorrentStats {
+            state,
+            download_bytes_per_sec,
+            upload_bytes_per_sec,
+            progress_bytes: stats.progress_bytes,
+            total_bytes: stats.total_bytes,
+            uploaded_bytes: stats.uploaded_bytes,
+            finished: stats.finished,
+            peers_live,
+            peers_connecting,
+            peers_queued,
+            peers_dead,
+            peers_seen,
+            average_piece_download_ms,
+            time_remaining,
+        }))
+    }
 }

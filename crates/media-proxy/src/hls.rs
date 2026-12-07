@@ -19,6 +19,10 @@ impl HlsRegistry {
         self.tables.get(resource_id)?.get(entry_id)
     }
 
+    pub(crate) fn contains(&self, resource_id: &str) -> bool {
+        self.tables.contains_key(resource_id)
+    }
+
     pub(crate) fn remove(&mut self, resource_id: &str) {
         self.tables.remove(resource_id);
     }
