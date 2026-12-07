@@ -46,6 +46,7 @@ impl Default for WasmHost {
             engine: {
                 let mut config = wasmtime::Config::new();
                 config.wasm_component_model(true);
+                config.wasm_component_model_async(true);
                 wasmtime::Engine::new(&config).unwrap()
             },
         }

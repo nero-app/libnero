@@ -1,4 +1,4 @@
-package nero:keyvalue-ttl@0.1.0-draft-2026-10-15;
+package nero:keyvalue-ttl@0.1.0-draft-2026-12-06;
 
 /// A wasi-keyvalue like interface with time-to-live (TTL) support for automatic expiration.
 ///
@@ -84,7 +84,7 @@ interface store {
     /// This operation does NOT reset or extend the TTL of the entry.
     ///
     /// If any other error occurs, it returns an `Err(error)`.
-    get: func(key: string) -> result<option<list<u8>>, error>;
+    get: async func(key: string) -> result<option<list<u8>>, error>;
     /// Set the value associated with the key in the bucket.
     ///
     /// If the key already exists in the bucket, it overwrites the value and resets the TTL.
@@ -98,20 +98,20 @@ interface store {
     /// `Err(error::storage-limit-exceeded)`.
     ///
     /// If any other error occurs, it returns an `Err(error)`.
-    set: func(key: string, value: list<u8>, ttl-ms: option<u32>) -> result<_, error>;
+    set: async func(key: string, value: list<u8>, ttl-ms: option<u32>) -> result<_, error>;
     /// Delete the key-value pair associated with the key in the bucket.
     ///
     /// If the key does not exist, it does nothing.
     ///
     /// If any other error occurs, it returns an `Err(error)`.
-    delete: func(key: string) -> result<_, error>;
+    delete: async func(key: string) -> result<_, error>;
     /// Check if the key exists in the bucket and has not expired.
     ///
     /// If the key exists and is valid, it returns `Ok(true)`. If the key does not exist,
     /// has expired, or was evicted, it returns `Ok(false)`.
     ///
     /// If any other error occurs, it returns an `Err(error)`.
-    exists: func(key: string) -> result<bool, error>;
+    exists: async func(key: string) -> result<bool, error>;
     /// Get all the keys in the bucket with an optional cursor (for use in pagination).
     ///
     /// It returns a list of keys. Please note that for most implementations, this
@@ -129,7 +129,7 @@ interface store {
     /// MAY show an out-of-date list of keys if there are concurrent writes to the bucket.
     ///
     /// If any error occurs, it returns an `Err(error)`.
-    list-keys: func(cursor: option<string>) -> result<key-response, error>;
+    list-keys: async func(cursor: option<string>) -> result<key-response, error>;
   }
 
   /// Get the bucket with the specified identifier.
@@ -137,7 +137,7 @@ interface store {
   /// `identifier` must refer to a bucket provided by the host.
   ///
   /// `error::no-such-bucket` will be raised if the `identifier` is not recognized.
-  open: func(identifier: string) -> result<bucket, error>;
+  open: async func(identifier: string) -> result<bucket, error>;
 }
 
 world imports {

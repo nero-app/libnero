@@ -8,8 +8,7 @@ use std::{
 
 use tokio::sync::{Notify, watch};
 use wasmtime::Result;
-use wasmtime::component::{HasData, Resource, ResourceTable, ResourceTableError};
-use wasmtime_wasi::p2::{DynPollable, Pollable, subscribe};
+use wasmtime::component::{Accessor, HasData, Resource, ResourceTable, ResourceTableError};
 
 pub use self::generated::nero::*;
 
@@ -17,10 +16,9 @@ mod generated {
     wasmtime::component::bindgen!({
         path: "wit",
         world: "nero:portal/imports",
-        imports: { default: async | trappable },
+        imports: { default: trappable },
         with: {
-            "wasi:io": wasmtime_wasi::p2::bindings::io,
-            "wasi:clocks": wasmtime_wasi::p2::bindings::clocks,
+            "wasi:clocks": wasmtime_wasi::p3::bindings::clocks,
             "nero:portal/interaction.progress": crate::Progress,
             "nero:portal/callback.listener": crate::Listener,
         },
@@ -138,53 +136,10 @@ pub struct Progress {
     cancel: Arc<CancelState>,
 }
 
-struct Cancellation {
-    cancel: Arc<CancelState>,
-}
-
-#[async_trait::async_trait]
-impl Pollable for Cancellation {
-    async fn ready(&mut self) {
-        loop {
-            if self.cancel.flagged.load(Ordering::SeqCst) {
-                return;
-            }
-            let notified = self.cancel.notify.notified();
-            if self.cancel.flagged.load(Ordering::SeqCst) {
-                return;
-            }
-            notified.await;
-        }
-    }
-}
-
 pub struct Listener {
     address: String,
     rx: watch::Receiver<Outcome>,
     deadline: Option<Instant>,
-    taken: bool,
-}
-
-struct Arrival {
-    rx: watch::Receiver<Outcome>,
-    deadline: Option<Instant>,
-}
-
-#[async_trait::async_trait]
-impl Pollable for Arrival {
-    async fn ready(&mut self) {
-        if self.rx.borrow_and_update().is_some() {
-            return;
-        }
-        match self.deadline {
-            Some(deadline) => {
-                let _ = tokio::time::timeout_at(deadline.into(), self.rx.changed()).await;
-            }
-            None => {
-                let _ = self.rx.changed().await;
-            }
-        }
-    }
 }
 
 pub struct Portal<'a> {
@@ -199,36 +154,8 @@ impl<'a> Portal<'a> {
 }
 
 impl portal::interaction::Host for Portal<'_> {
-    #[tracing::instrument(level = "trace", skip_all, fields(sensitive = request.sensitive))]
-    async fn request_text(&mut self, request: TextRequest) -> Result<Option<String>> {
-        tracing::trace!("call");
-        let answer = self.ctx.interaction.request_text(request).await;
-        tracing::trace!(answered = answer.is_some(), "return");
-        Ok(answer)
-    }
-
-    #[tracing::instrument(
-        level = "trace", skip_all,
-        fields(choices = request.choices.len(), allow_multiple = request.allow_multiple),
-        err(level = "warn")
-    )]
-    async fn request_selection(&mut self, request: SelectionRequest) -> Result<Option<Vec<u32>>> {
-        tracing::trace!("call");
-        if request.choices.is_empty() {
-            wasmtime::bail!("selection requests must contain at least one choice");
-        }
-
-        let answer = self.ctx.interaction.request_selection(request).await;
-        tracing::trace!(
-            answered = answer.is_some(),
-            selected = answer.as_ref().map(Vec::len),
-            "return"
-        );
-        Ok(answer)
-    }
-
     #[tracing::instrument(level = "trace", skip(self, message, detail))]
-    async fn notify(
+    fn notify(
         &mut self,
         severity: Severity,
         message: String,
@@ -240,6 +167,44 @@ impl portal::interaction::Host for Portal<'_> {
     }
 }
 
+impl<U> portal::interaction::HostWithStore<U> for HasPortal {
+    #[tracing::instrument(level = "trace", skip_all, fields(sensitive = request.sensitive))]
+    async fn request_text(
+        store: &Accessor<U, Self>,
+        request: TextRequest,
+    ) -> Result<Option<String>> {
+        tracing::trace!("call");
+        let interaction = store.with(|mut view| Arc::clone(&view.get().ctx.interaction));
+        let answer = interaction.request_text(request).await;
+        tracing::trace!(answered = answer.is_some(), "return");
+        Ok(answer)
+    }
+
+    #[tracing::instrument(
+        level = "trace", skip_all,
+        fields(choices = request.choices.len(), allow_multiple = request.allow_multiple),
+        err(level = "warn")
+    )]
+    async fn request_selection(
+        store: &Accessor<U, Self>,
+        request: SelectionRequest,
+    ) -> Result<Option<Vec<u32>>> {
+        tracing::trace!("call");
+        if request.choices.is_empty() {
+            wasmtime::bail!("selection requests must contain at least one choice");
+        }
+
+        let interaction = store.with(|mut view| Arc::clone(&view.get().ctx.interaction));
+        let answer = interaction.request_selection(request).await;
+        tracing::trace!(
+            answered = answer.is_some(),
+            selected = answer.as_ref().map(Vec::len),
+            "return"
+        );
+        Ok(answer)
+    }
+}
+
 impl portal::interaction::HostProgress for Portal<'_> {
     #[tracing::instrument(
         name = "begin_progress",
@@ -248,7 +213,7 @@ impl portal::interaction::HostProgress for Portal<'_> {
         fields(progress),
         err(level = "warn")
     )]
-    async fn new(&mut self, title: String, cancellable: bool) -> Result<Resource<Progress>> {
+    fn new(&mut self, title: String, cancellable: bool) -> Result<Resource<Progress>> {
         tracing::trace!("call");
         let cancel = Arc::new(CancelState {
             flagged: AtomicBool::new(false),
@@ -270,7 +235,7 @@ impl portal::interaction::HostProgress for Portal<'_> {
     }
 
     #[tracing::instrument(level = "trace", skip(self, this, message), fields(progress = this.rep()), err)]
-    async fn report(
+    fn report(
         &mut self,
         this: Resource<Progress>,
         message: Option<String>,
@@ -281,31 +246,41 @@ impl portal::interaction::HostProgress for Portal<'_> {
         Ok(())
     }
 
-    #[tracing::instrument(level = "trace", skip_all, fields(progress = this.rep()), err)]
-    async fn subscribe_cancellation(
-        &mut self,
-        this: Resource<Progress>,
-    ) -> Result<Resource<DynPollable>> {
-        let cancel = Arc::clone(&self.table.get(&this)?.cancel);
-        let cancellation = self.table.push_child(Cancellation { cancel }, &this)?;
-        let pollable = subscribe(self.table, cancellation)?;
-        tracing::trace!("subscribed to progress cancellation");
-        Ok(pollable)
-    }
-
     #[tracing::instrument(name = "drop_progress", level = "trace", skip_all, fields(progress = this.rep()), err)]
-    async fn drop(&mut self, this: Resource<Progress>) -> Result<()> {
+    fn drop(&mut self, this: Resource<Progress>) -> Result<()> {
         self.table.delete(this)?;
         tracing::trace!("progress operation dropped");
         Ok(())
     }
 }
 
-impl portal::opener::Host for Portal<'_> {
+impl<U> portal::interaction::HostProgressWithStore<U> for HasPortal {
+    #[tracing::instrument(level = "trace", skip_all, fields(progress = this.rep()), err)]
+    async fn wait_cancellation(store: &Accessor<U, Self>, this: Resource<Progress>) -> Result<()> {
+        let cancel = store.with(|mut view| {
+            Ok::<_, wasmtime::Error>(Arc::clone(&view.get().table.get(&this)?.cancel))
+        })?;
+        loop {
+            if cancel.flagged.load(Ordering::SeqCst) {
+                return Ok(());
+            }
+            let notified = cancel.notify.notified();
+            if cancel.flagged.load(Ordering::SeqCst) {
+                return Ok(());
+            }
+            notified.await;
+        }
+    }
+}
+
+impl portal::opener::Host for Portal<'_> {}
+
+impl<U> portal::opener::HostWithStore<U> for HasPortal {
     #[tracing::instrument(level = "trace", skip_all, fields(scheme = uri.split_once(':').map(|(scheme, _)| scheme)))]
-    async fn open(&mut self, uri: String) -> Result<bool> {
+    async fn open(store: &Accessor<U, Self>, uri: String) -> Result<bool> {
         tracing::trace!("call");
-        let opened = self.ctx.opener.open(&uri).await;
+        let opener = store.with(|mut view| Arc::clone(&view.get().ctx.opener));
+        let opened = opener.open(&uri).await;
         tracing::trace!(opened, "return");
         Ok(opened)
     }
@@ -321,94 +296,85 @@ impl portal::callback::Host for Portal<'_> {
 }
 
 impl portal::callback::HostListener for Portal<'_> {
+    fn address(&mut self, this: Resource<Listener>) -> Result<String> {
+        Ok(self.table.get(&this)?.address.clone())
+    }
+
+    #[tracing::instrument(name = "drop_listener", level = "trace", skip_all, fields(listener = this.rep()), err)]
+    fn drop(&mut self, this: Resource<Listener>) -> Result<()> {
+        self.table.delete(this)?;
+        tracing::trace!("callback listener dropped");
+        Ok(())
+    }
+}
+
+impl<U> portal::callback::HostListenerWithStore<U> for HasPortal {
     #[tracing::instrument(level = "trace", skip_all, fields(timeout_ns = timeout, listener), err(Debug, level = "debug"))]
-    async fn listen(&mut self, timeout: u64) -> Result<Resource<Listener>, ListenError> {
+    async fn listen(
+        store: &Accessor<U, Self>,
+        timeout: u64,
+    ) -> Result<Resource<Listener>, ListenError> {
         tracing::trace!("call");
         let (tx, rx) = watch::channel(None);
-        let address = self
-            .ctx
-            .callbacks
-            .register(Delivery(tx, tracing::Span::current()))?;
+        let callbacks = store.with(|mut view| Arc::clone(&view.get().ctx.callbacks));
+        let address = callbacks.register(Delivery(tx, tracing::Span::current()))?;
 
-        let listener = self.table.push(Listener {
-            address,
-            rx,
-            deadline: Instant::now().checked_add(Duration::from_nanos(timeout)),
-            taken: false,
+        let listener = store.with(|mut view| {
+            view.get().table.push(Listener {
+                address,
+                rx,
+                deadline: Instant::now().checked_add(Duration::from_nanos(timeout)),
+            })
         })?;
         tracing::Span::current().record("listener", listener.rep());
         tracing::trace!("return");
         Ok(listener)
     }
 
-    async fn address(&mut self, this: Resource<Listener>) -> Result<String> {
-        Ok(self.table.get(&this)?.address.clone())
-    }
-
     #[tracing::instrument(level = "trace", skip_all, fields(listener = this.rep()), err)]
-    async fn subscribe(&mut self, this: Resource<Listener>) -> Result<Resource<DynPollable>> {
-        let listener = self.table.get(&this)?;
-        let arrival = Arrival {
-            rx: listener.rx.clone(),
-            deadline: listener.deadline,
-        };
-        let arrival = self.table.push_child(arrival, &this)?;
-        let pollable = subscribe(self.table, arrival)?;
-        tracing::trace!("subscribed to callback arrival");
-        Ok(pollable)
-    }
-
-    #[tracing::instrument(level = "trace", skip_all, fields(listener = this.rep()), err)]
-    async fn get(
-        &mut self,
+    async fn receive(
+        store: &Accessor<U, Self>,
         this: Resource<Listener>,
-    ) -> Result<Option<Result<Result<String, portal::callback::ReceiveError>, ()>>> {
-        let listener = self.table.get_mut(&this)?;
+    ) -> Result<Result<String, portal::callback::ReceiveError>> {
+        let (mut rx, deadline) = store.with(|mut view| {
+            let listener = view.get().table.get(&this)?;
+            Ok::<_, wasmtime::Error>((listener.rx.clone(), listener.deadline))
+        })?;
 
-        if listener.taken {
-            tracing::trace!("callback result already consumed");
-            return Ok(Some(Err(())));
-        }
+        loop {
+            if let Some(outcome) = rx.borrow_and_update().clone() {
+                return Ok(match outcome {
+                    Ok(uri) => {
+                        tracing::debug!("callback received");
+                        Ok(uri)
+                    }
+                    Err(reason) => {
+                        tracing::debug!("callback listener received a transport failure");
+                        Err(portal::callback::ReceiveError::Other(reason))
+                    }
+                });
+            }
 
-        let outcome = listener.rx.borrow_and_update().clone();
-        if let Some(outcome) = outcome {
-            listener.taken = true;
-            return Ok(Some(Ok(match outcome {
-                Ok(uri) => {
-                    tracing::debug!("callback received");
-                    Ok(uri)
+            let changed = match deadline {
+                Some(deadline) => {
+                    match tokio::time::timeout_at(deadline.into(), rx.changed()).await {
+                        Ok(res) => res,
+                        Err(_) => {
+                            tracing::debug!("callback listener expired");
+                            return Ok(Err(portal::callback::ReceiveError::Expired));
+                        }
+                    }
                 }
-                Err(reason) => {
-                    tracing::debug!("callback listener received a transport failure");
-                    Err(portal::callback::ReceiveError::Other(reason))
-                }
-            })));
+                None => rx.changed().await,
+            };
+
+            if changed.is_err() {
+                tracing::warn!("callback transport closed without a result");
+                return Ok(Err(portal::callback::ReceiveError::Other(
+                    "callback transport closed".into(),
+                )));
+            }
         }
-
-        let abandoned = listener.rx.has_changed().is_err();
-        let expired = listener.deadline.is_some_and(|d| Instant::now() >= d);
-        if expired {
-            tracing::debug!("callback listener expired");
-            listener.taken = true;
-            return Ok(Some(Ok(Err(portal::callback::ReceiveError::Expired))));
-        }
-
-        if abandoned {
-            tracing::warn!("callback transport closed without a result");
-            listener.taken = true;
-            return Ok(Some(Ok(Err(portal::callback::ReceiveError::Other(
-                "callback transport closed".into(),
-            )))));
-        }
-
-        Ok(None)
-    }
-
-    #[tracing::instrument(name = "drop_listener", level = "trace", skip_all, fields(listener = this.rep()), err)]
-    async fn drop(&mut self, this: Resource<Listener>) -> Result<()> {
-        self.table.delete(this)?;
-        tracing::trace!("callback listener dropped");
-        Ok(())
     }
 }
 
@@ -416,14 +382,16 @@ pub trait PortalView {
     fn portal(&mut self) -> Portal<'_>;
 }
 
-pub fn add_to_linker<T: PortalView + Send>(l: &mut wasmtime::component::Linker<T>) -> Result<()> {
+pub fn add_to_linker<T: PortalView + Send + 'static>(
+    l: &mut wasmtime::component::Linker<T>,
+) -> Result<()> {
     portal::interaction::add_to_linker::<T, HasPortal>(l, T::portal)?;
     portal::opener::add_to_linker::<T, HasPortal>(l, T::portal)?;
     portal::callback::add_to_linker::<T, HasPortal>(l, T::portal)?;
     Ok(())
 }
 
-struct HasPortal;
+pub struct HasPortal;
 impl HasData for HasPortal {
     type Data<'a> = Portal<'a>;
 }

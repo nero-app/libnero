@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use wasmtime::Result;
-use wasmtime::component::{HasData, Resource, ResourceTable, ResourceTableError};
+use wasmtime::component::{Accessor, HasData, Resource, ResourceTable, ResourceTableError};
 
 pub use self::keyvalue_ttl::store::KeyResponse;
 
@@ -11,7 +11,7 @@ mod generated {
     wasmtime::component::bindgen!({
         path: "wit",
         world: "nero:keyvalue-ttl/imports",
-        imports: { default: async | trappable | tracing },
+        imports: { default: tracing | trappable },
         with: {
             "nero:keyvalue-ttl/store.bucket": crate::OpenBucket,
         },
@@ -78,11 +78,6 @@ impl<'a> KeyValueTTL<'a> {
 }
 
 impl keyvalue_ttl::store::Host for KeyValueTTL<'_> {
-    async fn open(&mut self, identifier: String) -> Result<Resource<OpenBucket>, Error> {
-        let bucket = self.ctx.store.open(&identifier).await?;
-        Ok(self.table.push(OpenBucket(bucket))?)
-    }
-
     fn convert_error(&mut self, err: Error) -> Result<keyvalue_ttl::store::Error> {
         Ok(match err {
             Error::NoSuchBucket => keyvalue_ttl::store::Error::NoSuchBucket,
@@ -93,48 +88,75 @@ impl keyvalue_ttl::store::Host for KeyValueTTL<'_> {
     }
 }
 
+impl<U> keyvalue_ttl::store::HostWithStore<U> for HasKeyValueTTL {
+    async fn open(
+        store: &Accessor<U, Self>,
+        identifier: String,
+    ) -> Result<Resource<OpenBucket>, Error> {
+        let store_impl = store.with(|mut view| Arc::clone(&view.get().ctx.store));
+        let bucket = store_impl.open(&identifier).await?;
+        store.with(|mut view| Ok(view.get().table.push(OpenBucket(bucket))?))
+    }
+}
+
 impl keyvalue_ttl::store::HostBucket for KeyValueTTL<'_> {
+    fn drop(&mut self, bucket: Resource<OpenBucket>) -> wasmtime::Result<()> {
+        self.table.delete(bucket)?;
+        Ok(())
+    }
+}
+
+impl<U> keyvalue_ttl::store::HostBucketWithStore<U> for HasKeyValueTTL {
     async fn get(
-        &mut self,
+        store: &Accessor<U, Self>,
         bucket: Resource<OpenBucket>,
         key: String,
     ) -> Result<Option<Vec<u8>>, Error> {
-        Arc::clone(&self.table.get(&bucket)?.0).get(&key).await
+        let bucket =
+            store.with(|mut view| Ok::<_, Error>(Arc::clone(&view.get().table.get(&bucket)?.0)))?;
+        bucket.get(&key).await
     }
 
     async fn set(
-        &mut self,
+        store: &Accessor<U, Self>,
         bucket: Resource<OpenBucket>,
         key: String,
         value: Vec<u8>,
         ttl_ms: Option<u32>,
     ) -> Result<(), Error> {
-        Arc::clone(&self.table.get(&bucket)?.0)
-            .set(&key, value, ttl_ms)
-            .await
+        let bucket =
+            store.with(|mut view| Ok::<_, Error>(Arc::clone(&view.get().table.get(&bucket)?.0)))?;
+        bucket.set(&key, value, ttl_ms).await
     }
 
-    async fn delete(&mut self, bucket: Resource<OpenBucket>, key: String) -> Result<(), Error> {
-        Arc::clone(&self.table.get(&bucket)?.0).delete(&key).await
+    async fn delete(
+        store: &Accessor<U, Self>,
+        bucket: Resource<OpenBucket>,
+        key: String,
+    ) -> Result<(), Error> {
+        let bucket =
+            store.with(|mut view| Ok::<_, Error>(Arc::clone(&view.get().table.get(&bucket)?.0)))?;
+        bucket.delete(&key).await
     }
 
-    async fn exists(&mut self, bucket: Resource<OpenBucket>, key: String) -> Result<bool, Error> {
-        Arc::clone(&self.table.get(&bucket)?.0).exists(&key).await
+    async fn exists(
+        store: &Accessor<U, Self>,
+        bucket: Resource<OpenBucket>,
+        key: String,
+    ) -> Result<bool, Error> {
+        let bucket =
+            store.with(|mut view| Ok::<_, Error>(Arc::clone(&view.get().table.get(&bucket)?.0)))?;
+        bucket.exists(&key).await
     }
 
     async fn list_keys(
-        &mut self,
+        store: &Accessor<U, Self>,
         bucket: Resource<OpenBucket>,
         cursor: Option<String>,
     ) -> Result<KeyResponse, Error> {
-        Arc::clone(&self.table.get(&bucket)?.0)
-            .list_keys(cursor.as_deref())
-            .await
-    }
-
-    async fn drop(&mut self, bucket: Resource<OpenBucket>) -> wasmtime::Result<()> {
-        self.table.delete(bucket)?;
-        Ok(())
+        let bucket =
+            store.with(|mut view| Ok::<_, Error>(Arc::clone(&view.get().table.get(&bucket)?.0)))?;
+        bucket.list_keys(cursor.as_deref()).await
     }
 }
 
@@ -142,13 +164,13 @@ pub trait KeyValueTTLView {
     fn keyvalue_ttl(&mut self) -> KeyValueTTL<'_>;
 }
 
-pub fn add_to_linker<T: KeyValueTTLView + Send>(
+pub fn add_to_linker<T: KeyValueTTLView + Send + 'static>(
     l: &mut wasmtime::component::Linker<T>,
 ) -> Result<()> {
     keyvalue_ttl::store::add_to_linker::<T, HasKeyValueTTL>(l, T::keyvalue_ttl)
 }
 
-struct HasKeyValueTTL;
+pub struct HasKeyValueTTL;
 impl HasData for HasKeyValueTTL {
     type Data<'a> = KeyValueTTL<'a>;
 }

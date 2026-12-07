@@ -1,4 +1,4 @@
-package nero:portal@0.1.0-draft-2026-10-15;
+package nero:portal@0.1.0-draft-2026-12-06;
 
 /// The `callback` interface provides a means of being reached from outside the
 /// host application: an address the host sets aside for the caller, and the
@@ -11,8 +11,7 @@ package nero:portal@0.1.0-draft-2026-10-15;
 /// A host may have no way of being reached from outside itself. That is not
 /// exceptional, and callers are expected to carry on without.
 interface callback {
-  use wasi:clocks/monotonic-clock@0.2.7.{duration};
-  use wasi:io/poll@0.2.7.{pollable};
+  use wasi:clocks/types@0.3.0.{duration};
 
   /// Why a listener could not be established.
   variant listen-error {
@@ -58,7 +57,7 @@ interface callback {
     ///   `receive-error::expired`.
     ///
     /// Returns a listener, or the reason one could not be established.
-    listen: static func(timeout: duration) -> result<listener, listen-error>;
+    listen: static async func(timeout: duration) -> result<listener, listen-error>;
     /// Returns the absolute URI that must be used to reach this
     /// listener.
     ///
@@ -67,28 +66,7 @@ interface callback {
     /// be called as often as the caller likes, including after the listener
     /// has become ready.
     address: func() -> string;
-    /// Returns a pollable which becomes ready once a URI has been
-    /// delivered or the listener has given up. May be called more than
-    /// once; every pollable so returned becomes ready at the same moment.
-    ///
-    /// The pollable can be passed to `wasi:io/poll.poll` together with other
-    /// pollables, allowing other events to be observed without abandoning
-    /// the wait for a callback.
-    ///
-    /// The returned `pollable` is a child resource of this `listener` and
-    /// must be dropped before it. Dropping the `listener` while a child
-    /// pollable is still alive traps.
-    subscribe: func() -> pollable;
-    /// Returns the URI that was delivered, once the listener is ready.
-    ///
-    /// The outer `option` stands for readiness; callers can wait on it
-    /// becoming `some` using `subscribe`. The outer `result` allows the
-    /// value to be taken at most once: it is success on the first call in
-    /// which the outer option is `some`, and an error on every call after
-    /// that.
-    ///
-    /// The inner `result` represents either the URI that was delivered or
-    /// the reason nothing was delivered.
+    /// Waits for a URI to be delivered to this listener, or for it to give up.
     ///
     /// The URI is returned whole, with everything it carried, including
     /// any fragment. A fragment is not transmitted when a URI is fetched
@@ -98,7 +76,7 @@ interface callback {
     ///
     /// A listener takes delivery at most once. Further deliveries are not
     /// delivered through this listener.
-    get: func() -> option<result<result<string, receive-error>>>;
+    receive: async func() -> result<string, receive-error>;
   }
 }
 
@@ -115,8 +93,6 @@ interface callback {
 /// the request, that the host could not present it, or that the host declined to
 /// do so. Callers must treat an unanswered request as an ordinary outcome.
 interface interaction {
-  use wasi:io/poll@0.2.7.{pollable};
-
   /// How important an interaction is. A host may use this to decide how, or
   /// whether, to present it.
   enum severity {
@@ -212,23 +188,13 @@ interface interaction {
     /// When no extent is stated, the host indicates only that the work
     /// continues.
     report: func(message: option<string>, percent: option<u8>);
-    /// Returns a pollable which becomes ready once the work has been asked
-    /// to stop. May be called more than once; every pollable so returned
-    /// becomes ready at the same moment.
+    /// Waits until the work has been asked to stop.
     ///
     /// Nothing is interrupted, and the work is not asked to stop again.
     /// The caller observes this and stops of its own accord, so that it
     /// can release what it holds. A caller that ignores it is not obliged
     /// to stop.
-    ///
-    /// The pollable can be waited on together with whatever else the
-    /// caller is waiting for, so that cancellation is noticed without
-    /// abandoning the wait.
-    ///
-    /// The returned `pollable` is a child resource of this `progress` and
-    /// must be dropped before it. Dropping the `progress` while a child
-    /// pollable is still alive traps.
-    subscribe-cancellation: func() -> pollable;
+    wait-cancellation: async func();
   }
 
   /// Asks for a single line of text.
@@ -242,7 +208,7 @@ interface interaction {
   /// request. A caller that requires a particular form must check the value
   /// itself, and may ask again with a `description` explaining what was
   /// wrong.
-  request-text: func(request: text-request) -> option<string>;
+  request-text: async func(request: text-request) -> option<string>;
 
   /// Asks for a choice among a fixed set of answers.
   ///
@@ -256,7 +222,7 @@ interface interaction {
   /// order is unspecified. The list contains at most one index when
   /// `request.allow-multiple` is unset. Whether an answered request may
   /// contain no selected choices is determined by the host.
-  request-selection: func(request: selection-request) -> option<list<u32>>;
+  request-selection: async func(request: selection-request) -> option<list<u32>>;
 
   /// States something without asking for anything.
   ///
@@ -296,13 +262,12 @@ interface opener {
   /// host with nothing to hand URIs to always returns it. A caller that
   /// needs the URI to be reached should fall back to presenting it and
   /// letting the person open it themselves.
-  open: func(uri: string) -> bool;
+  open: async func(uri: string) -> bool;
 }
 
 world imports {
-  import wasi:io/poll@0.2.7;
   import interaction;
   import opener;
-  import wasi:clocks/monotonic-clock@0.2.7;
+  import wasi:clocks/types@0.3.0;
   import callback;
 }

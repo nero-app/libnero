@@ -6,21 +6,19 @@ use self::nero::extension::types::{
 };
 
 use anyhow::Result;
+use http_body_util::BodyExt;
 use magnet_uri::MagnetURI;
 use semver::Version;
 use wasmtime::{
     Engine,
     component::{Linker, Resource, bindgen},
 };
-use wasmtime_wasi_http::{WasiHttpView, p2::types::HostOutgoingRequest};
+use wasmtime_wasi_http::{WasiHttpView, p3::Request as HostRequest};
 
 use crate::{
     TryIntoWithStore,
     extension::{ExtensionCtx, WasmState},
-    wit::{
-        IntoHttpRequest, TryFromWithStore,
-        since_v0_1_0_draft::nero::extension::types::MediaResource,
-    },
+    wit::{TryFromWithStore, since_v0_1_0_draft::nero::extension::types::MediaResource},
 };
 
 use discover::exports::nero::extension::discover::{Collection, Section, Spotlight};
@@ -32,15 +30,15 @@ pub(super) type Discover = discover::exports::nero::extension::discover::Guest;
 pub(super) type DiscoverIndices = discover::exports::nero::extension::discover::GuestIndices;
 
 pub(crate) static VERSION: LazyLock<Version> =
-    LazyLock::new(|| Version::parse("0.1.0-draft-2026-12-04").expect("invalid version"));
+    LazyLock::new(|| Version::parse("0.1.0-draft-2026-12-06").expect("invalid version"));
 
 bindgen!({
     path: "./wit/v0.1.0-draft",
     world: "nero:extension/extension",
-    imports: { default: async | trappable, },
-    exports: { default: async | tracing },
+    imports: { default: trappable },
+    exports: { default: store | tracing },
     with: {
-        "wasi:http/types.outgoing-request": wasmtime_wasi_http::p2::types::HostOutgoingRequest,
+        "wasi:http/types.request": wasmtime_wasi_http::p3::Request,
     },
 });
 
@@ -49,10 +47,10 @@ mod tracker {
 
     bindgen!({
         path: "./wit/v0.1.0-draft",
-        interfaces: "export nero:extension/tracker@0.1.0-draft-2026-12-04;",
-        exports: { default: async | tracing },
+        interfaces: "export nero:extension/tracker@0.1.0-draft-2026-12-06;",
+        exports: { default: store | tracing },
         with: {
-            "nero:extension/types@0.1.0-draft-2026-12-04": super::nero::extension::types,
+            "nero:extension/types@0.1.0-draft-2026-12-06": super::nero::extension::types,
         },
     });
 }
@@ -62,18 +60,18 @@ mod discover {
 
     bindgen!({
         path: "./wit/v0.1.0-draft",
-        interfaces: "export nero:extension/discover@0.1.0-draft-2026-12-04;",
-        exports: { default: async | tracing },
+        interfaces: "export nero:extension/discover@0.1.0-draft-2026-12-06;",
+        exports: { default: store | tracing },
         with: {
-            "nero:extension/types@0.1.0-draft-2026-12-04": super::nero::extension::types,
+            "nero:extension/types@0.1.0-draft-2026-12-06": super::nero::extension::types,
         },
     });
 }
 
 pub(crate) fn linker(engine: &Engine, ctx: &ExtensionCtx) -> Result<Linker<WasmState>> {
     let mut linker = Linker::<WasmState>::new(engine);
-    wasmtime_wasi::p2::add_to_linker_async(&mut linker)?;
-    wasmtime_wasi_http::p2::add_only_http_to_linker_async(&mut linker)?;
+    wasmtime_wasi::p3::add_to_linker(&mut linker)?;
+    wasmtime_wasi_http::p3::add_to_linker(&mut linker)?;
     nero_wasi_logging::add_to_linker(&mut linker)?;
     if ctx.keyvalue.is_some() {
         nero_keyvalue_ttl::add_to_linker(&mut linker)?;
@@ -308,13 +306,13 @@ impl TryFromWithStore<Video> for crate::types::Video {
     }
 }
 
-impl TryFromWithStore<Resource<HostOutgoingRequest>> for HostOutgoingRequest {
+impl TryFromWithStore<Resource<HostRequest>> for HostRequest {
     async fn try_from_with_store(
-        resource: Resource<HostOutgoingRequest>,
+        resource: Resource<HostRequest>,
         store: &mut wasmtime::Store<WasmState>,
     ) -> anyhow::Result<Self> {
-        let outgoing_request = store.data_mut().http().table.delete(resource)?;
-        Ok(outgoing_request)
+        let request = store.data_mut().http().table.delete(resource)?;
+        Ok(request)
     }
 }
 
@@ -325,8 +323,14 @@ impl TryFromWithStore<MediaResource> for crate::types::MediaResource {
     ) -> Result<Self> {
         match media_resource {
             MediaResource::HttpRequest(resource) => {
-                let outgoing: HostOutgoingRequest = resource.try_into_with_store(store).await?;
-                let request = outgoing.into_http_request().await?;
+                let host_request: HostRequest = resource.try_into_with_store(store).await?;
+                let (req, _options) = host_request
+                    .into_http(&mut *store, std::future::ready(Ok(())))
+                    .map_err(|e| anyhow::anyhow!("Failed to convert HTTP request: {e:?}"))?;
+                let (parts, body) = req.into_parts();
+                let bytes = body.collect().await?.to_bytes();
+                let body = if bytes.is_empty() { None } else { Some(bytes) };
+                let request = http::Request::from_parts(parts, body);
                 Ok(crate::types::MediaResource::HttpRequest(Box::new(request)))
             }
             MediaResource::MagnetUri(uri) => {

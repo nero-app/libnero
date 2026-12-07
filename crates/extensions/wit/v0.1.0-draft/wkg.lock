@@ -7,11 +7,6 @@ name = "nero:extension"
 registry = "ghcr.io"
 
 [[packages.versions]]
-requirement = "=0.1.0-draft-2026-10-15"
-version = "0.1.0-draft-2026-10-15"
-digest = "sha256:b3e5f2138036f47acb1e0a2f8df7320fb4e9f10ca2b763d2a33b0ec6e4466050"
-
-[[packages.versions]]
-requirement = "=0.1.0-draft-2026-12-04"
-version = "0.1.0-draft-2026-12-04"
-digest = "sha256:130ad498bcfe5d883af8837ec57ddea959785db443defd636c480cf2e20cbaa6"
+requirement = "=0.1.0-draft-2026-12-06"
+version = "0.1.0-draft-2026-12-06"
+digest = "sha256:720c7dfab0772f9d983e120efe5ff51dcbe12e5b7fd82265d9388ab2a2aee8de"

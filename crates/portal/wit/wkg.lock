@@ -7,6 +7,6 @@ name = "nero:portal"
 registry = "ghcr.io"
 
 [[packages.versions]]
-requirement = "=0.1.0-draft-2026-10-15"
-version = "0.1.0-draft-2026-10-15"
-digest = "sha256:3ee504015c34a51e6a4d0eb5e10d5bd1173942a833b75bb02b6643aac34a02ec"
+requirement = "=0.1.0-draft-2026-12-06"
+version = "0.1.0-draft-2026-12-06"
+digest = "sha256:89be00c91a42342914da9fe45c58019534aced09474b04d860c473bc522f1bc7"

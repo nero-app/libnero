@@ -1,7 +1,7 @@
-package nero:extension@0.1.0-draft-2026-12-04;
+package nero:extension@0.1.0-draft-2026-12-06;
 
 interface types {
-  use wasi:http/types@0.2.7.{outgoing-request, error-code};
+  use wasi:http/types@0.3.0.{request, error-code};
 
   /// The set of errors that may be raised by extension interfaces.
   variant error {
@@ -34,7 +34,7 @@ interface types {
     /// This contains all the necessary information for issuing an HTTP request to retrieve
     /// a remote asset (such as a video, image, or metadata file), including the full request
     /// details (scheme, authority, path, headers, method, and optional body content).
-    http-request(outgoing-request),
+    http-request(request),
     /// A magnet URI used to identify and retrieve content from peer-to-peer networks.
     ///
     /// Unlike HTTP requests which specify how to fetch from a location, magnet URIs identify
@@ -271,7 +271,7 @@ interface discover {
   }
 
   /// Returns the ordered list of sections available for discovery.
-  get-sections: func() -> result<list<section>, error>;
+  get-sections: async func() -> result<list<section>, error>;
 
   /// Retrieves a paginated list of series belonging to a collection.
   ///
@@ -280,7 +280,7 @@ interface discover {
   ///   preceding call for the same `collection-id`.
   ///
   /// Fails with `error::not-found` if `collection-id` is not recognized.
-  get-collection: func(collection-id: string, cursor: option<string>) -> result<series-page, error>;
+  get-collection: async func(collection-id: string, cursor: option<string>) -> result<series-page, error>;
 }
 
 /// The `extractor` interface provides a set of functions to interact with the series-based media platform.
@@ -289,7 +289,7 @@ interface extractor {
   use types.{filter-category, search-filter, series-page, series, related-series-page, episodes-page, video, error};
 
   /// Returns a list of available filters to use in the `search` method.
-  filters: func() -> result<list<filter-category>, error>;
+  filters: async func() -> result<list<filter-category>, error>;
 
   /// Searches for series based on a query string, an optional cursor, and a list of filters.
   ///
@@ -300,14 +300,14 @@ interface extractor {
   ///
   /// Returns a `series-page` if successful, or an `error` describing why the
   /// search could not be completed.
-  search: func(query: string, cursor: option<string>, filters: list<search-filter>) -> result<series-page, error>;
+  search: async func(query: string, cursor: option<string>, filters: list<search-filter>) -> result<series-page, error>;
 
   /// Retrieves information about a specific series, identified by its unique `series-id`.
   ///
   /// * `series-id`: The unique identifier for the series to retrieve information about.
   ///
   /// Fails with `error::not-found` if the identifier is not recognized.
-  get-series-info: func(series-id: string) -> result<series, error>;
+  get-series-info: async func(series-id: string) -> result<series, error>;
 
   /// Retrieves a paginated list of series related to a given series, identified by its unique `series-id`.
   ///
@@ -316,7 +316,7 @@ interface extractor {
   ///   preceding call for the same `series-id`.
   ///
   /// Fails with `error::not-found` if the series identifier is not recognized.
-  get-related-series: func(series-id: string, cursor: option<string>) -> result<related-series-page, error>;
+  get-related-series: async func(series-id: string, cursor: option<string>) -> result<related-series-page, error>;
 
   /// Retrieves a paginated list of episodes for a given series, identified by its unique `series-id`.
   ///
@@ -326,7 +326,7 @@ interface extractor {
   ///
   /// Fails with `error::not-found` if the series identifier is not
   /// recognized.
-  get-series-episodes: func(series-id: string, cursor: option<string>) -> result<episodes-page, error>;
+  get-series-episodes: async func(series-id: string, cursor: option<string>) -> result<episodes-page, error>;
 
   /// Retrieves the available video streams for a given episode of a specific series.
   ///
@@ -335,7 +335,7 @@ interface extractor {
   ///
   /// Fails with `error::not-found` if the series or episode identifier is
   /// not recognized.
-  get-series-videos: func(series-id: string, episode-id: string) -> result<list<video>, error>;
+  get-series-videos: async func(series-id: string, episode-id: string) -> result<list<video>, error>;
 }
 
 /// The `tracker` interface stores viewing state for series.
@@ -418,7 +418,7 @@ interface tracker {
   ///
   /// An empty tracker, or a state containing no entries, returns an empty
   /// page with no cursor.
-  list-entries: func(status: watch-status, cursor: option<string>) -> result<entries-page, error>;
+  list-entries: async func(status: watch-status, cursor: option<string>) -> result<entries-page, error>;
 
   /// Returns the tracked entry for a series.
   ///
@@ -429,7 +429,7 @@ interface tracker {
   ///
   /// Fails with `error::not-found` if the series identifier is not
   /// recognized.
-  get-entry: func(series-id: string) -> result<option<entry>, error>;
+  get-entry: async func(series-id: string) -> result<option<entry>, error>;
 
   /// Creates or replaces the tracked entry for a series.
   ///
@@ -446,7 +446,7 @@ interface tracker {
   /// corresponding canonical series in the resulting entry.
   ///
   /// Fails with `error::not-found` if the identifier is not recognized.
-  save-entry: func(series-id: string, status: watch-status, details: entry-details) -> result<entry, error>;
+  save-entry: async func(series-id: string, status: watch-status, details: entry-details) -> result<entry, error>;
 
   /// Removes the tracked entry for a series.
   ///
@@ -457,15 +457,12 @@ interface tracker {
   ///
   /// Fails with `error::not-found` if the series identifier is not
   /// recognized.
-  remove-entry: func(series-id: string) -> result<_, error>;
+  remove-entry: async func(series-id: string) -> result<_, error>;
 }
 
 world extension {
-  import wasi:io/poll@0.2.7;
-  import wasi:clocks/monotonic-clock@0.2.7;
-  import wasi:io/error@0.2.7;
-  import wasi:io/streams@0.2.7;
-  import wasi:http/types@0.2.7;
+  import wasi:clocks/types@0.3.0;
+  import wasi:http/types@0.3.0;
   import types;
 
   export extractor;

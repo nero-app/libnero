@@ -7,6 +7,6 @@ name = "nero:keyvalue-ttl"
 registry = "ghcr.io"
 
 [[packages.versions]]
-requirement = "=0.1.0-draft-2026-10-15"
-version = "0.1.0-draft-2026-10-15"
-digest = "sha256:dff119860d4093a008a9272d2aef8aa9535cf8c4512f9fa446bb380c92a6bedd"
+requirement = "=0.1.0-draft-2026-12-06"
+version = "0.1.0-draft-2026-12-06"
+digest = "sha256:2f1cfdb48f20de153624b7db64ad07cd865ac675a1a367dd2166f14bb0ee4187"
