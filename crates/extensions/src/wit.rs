@@ -1,5 +1,5 @@
 use anyhow::{Result, anyhow};
-use wasmtime::{Engine, Store};
+use wasmtime::{Engine, Store, component::Accessor};
 
 use crate::{
     extension::WasmState,
@@ -12,18 +12,18 @@ use crate::{
 pub(super) mod since_v0_1_0_draft;
 
 pub(super) trait TryFromWithStore<T>: Sized {
-    async fn try_from_with_store(value: T, store: &mut Store<WasmState>) -> Result<Self>;
+    async fn try_from_with_store(value: T, store: &Accessor<WasmState>) -> Result<Self>;
 }
 
 pub(super) trait TryIntoWithStore<T> {
-    async fn try_into_with_store(self, store: &mut Store<WasmState>) -> Result<T>;
+    async fn try_into_with_store(self, store: &Accessor<WasmState>) -> Result<T>;
 }
 
 impl<T, U> TryIntoWithStore<U> for T
 where
     U: TryFromWithStore<T>,
 {
-    async fn try_into_with_store(self, store: &mut Store<WasmState>) -> Result<U> {
+    async fn try_into_with_store(self, store: &Accessor<WasmState>) -> Result<U> {
         U::try_from_with_store(self, store).await
     }
 }
@@ -122,17 +122,17 @@ impl Extension {
                 let query = query.to_owned();
                 let cursor = cursor.map(str::to_owned);
 
-                let res = store
+                store
                     .run_concurrent(async |accessor| {
-                        extension
+                        let res = extension
                             .nero_extension_extractor()
                             .call_search(accessor, query, cursor, filters)
-                            .await
-                    })
-                    .await??
-                    .map_err(|err| anyhow!("{err}"))?;
+                            .await?
+                            .map_err(|err| anyhow!("{err}"))?;
 
-                res.try_into_with_store(&mut store).await
+                        res.try_into_with_store(accessor).await
+                    })
+                    .await?
             }
         }
     }
@@ -145,17 +145,17 @@ impl Extension {
         match self {
             Extension::V0_1_0_DRAFT(extension, _, _) => {
                 let series_id = series_id.to_owned();
-                let res = store
+                store
                     .run_concurrent(async |accessor| {
-                        extension
+                        let res = extension
                             .nero_extension_extractor()
                             .call_get_series_info(accessor, series_id)
-                            .await
-                    })
-                    .await??
-                    .map_err(|err| anyhow!("{err}"))?;
+                            .await?
+                            .map_err(|err| anyhow!("{err}"))?;
 
-                res.try_into_with_store(&mut store).await
+                        res.try_into_with_store(accessor).await
+                    })
+                    .await?
             }
         }
     }
@@ -170,17 +170,17 @@ impl Extension {
             Extension::V0_1_0_DRAFT(extension, _, _) => {
                 let series_id = series_id.to_owned();
                 let cursor = cursor.map(str::to_owned);
-                let res = store
+                store
                     .run_concurrent(async |accessor| {
-                        extension
+                        let res = extension
                             .nero_extension_extractor()
                             .call_get_related_series(accessor, series_id, cursor)
-                            .await
-                    })
-                    .await??
-                    .map_err(|err| anyhow!("{err}"))?;
+                            .await?
+                            .map_err(|err| anyhow!("{err}"))?;
 
-                res.try_into_with_store(&mut store).await
+                        res.try_into_with_store(accessor).await
+                    })
+                    .await?
             }
         }
     }
@@ -191,15 +191,19 @@ impl Extension {
     ) -> Result<Vec<Section>> {
         match self {
             Extension::V0_1_0_DRAFT(_, _, Some(discover)) => {
-                let sections = store
-                    .run_concurrent(async |accessor| discover.call_get_sections(accessor).await)
-                    .await??
-                    .map_err(|error| anyhow!("{error}"))?;
-                let mut items = Vec::with_capacity(sections.len());
-                for section in sections {
-                    items.push(section.try_into_with_store(&mut store).await?);
-                }
-                Ok(items)
+                store
+                    .run_concurrent(async |accessor| {
+                        let sections = discover
+                            .call_get_sections(accessor)
+                            .await?
+                            .map_err(|error| anyhow!("{error}"))?;
+                        let mut items = Vec::with_capacity(sections.len());
+                        for section in sections {
+                            items.push(section.try_into_with_store(accessor).await?);
+                        }
+                        Ok(items)
+                    })
+                    .await?
             }
             Extension::V0_1_0_DRAFT(_, _, None) => {
                 anyhow::bail!("extension does not export discover")
@@ -217,15 +221,15 @@ impl Extension {
             Extension::V0_1_0_DRAFT(_, _, Some(discover)) => {
                 let collection_id = collection_id.to_owned();
                 let cursor = cursor.map(str::to_owned);
-                let result = store
+                store
                     .run_concurrent(async |accessor| {
-                        discover
+                        let result = discover
                             .call_get_collection(accessor, collection_id, cursor)
-                            .await
+                            .await?
+                            .map_err(|error| anyhow!("{error}"))?;
+                        result.try_into_with_store(accessor).await
                     })
-                    .await??
-                    .map_err(|error| anyhow!("{error}"))?;
-                result.try_into_with_store(&mut store).await
+                    .await?
             }
             Extension::V0_1_0_DRAFT(_, _, None) => {
                 anyhow::bail!("extension does not export discover")
@@ -243,17 +247,17 @@ impl Extension {
             Extension::V0_1_0_DRAFT(extension, _, _) => {
                 let series_id = series_id.to_owned();
                 let cursor = cursor.map(str::to_owned);
-                let res = store
+                store
                     .run_concurrent(async |accessor| {
-                        extension
+                        let res = extension
                             .nero_extension_extractor()
                             .call_get_series_episodes(accessor, series_id, cursor)
-                            .await
-                    })
-                    .await??
-                    .map_err(|err| anyhow!("{err}"))?;
+                            .await?
+                            .map_err(|err| anyhow!("{err}"))?;
 
-                res.try_into_with_store(&mut store).await
+                        res.try_into_with_store(accessor).await
+                    })
+                    .await?
             }
         }
     }
@@ -268,26 +272,26 @@ impl Extension {
             Extension::V0_1_0_DRAFT(extension, _, _) => {
                 let series_id = series_id.to_owned();
                 let episode_id = episode_id.to_owned();
-                let res = store
+                store
                     .run_concurrent(async |accessor| {
-                        extension
+                        let res = extension
                             .nero_extension_extractor()
                             .call_get_series_videos(accessor, series_id, episode_id)
-                            .await
-                    })
-                    .await??
-                    .map_err(|err| anyhow!("{err}"))?;
+                            .await?
+                            .map_err(|err| anyhow!("{err}"))?;
 
-                let mut items = Vec::new();
-                for video in res {
-                    match video.try_into_with_store(&mut store).await {
-                        Ok(video) => items.push(video),
-                        Err(error) => {
-                            tracing::warn!(%error, "skipping invalid video from extension");
+                        let mut items = Vec::new();
+                        for video in res {
+                            match video.try_into_with_store(accessor).await {
+                                Ok(video) => items.push(video),
+                                Err(error) => {
+                                    tracing::warn!(%error, "skipping invalid video from extension");
+                                }
+                            }
                         }
-                    }
-                }
-                Ok(items)
+                        Ok(items)
+                    })
+                    .await?
             }
         }
     }
@@ -301,15 +305,15 @@ impl Extension {
         match self {
             Extension::V0_1_0_DRAFT(_, Some(tracker), _) => {
                 let cursor = cursor.map(str::to_owned);
-                let result = store
+                store
                     .run_concurrent(async |accessor| {
-                        tracker
+                        let result = tracker
                             .call_list_entries(accessor, status.into(), cursor)
-                            .await
+                            .await?
+                            .map_err(|error| anyhow!("{error}"))?;
+                        result.try_into_with_store(accessor).await
                     })
-                    .await??
-                    .map_err(|error| anyhow!("{error}"))?;
-                result.try_into_with_store(&mut store).await
+                    .await?
             }
             Extension::V0_1_0_DRAFT(_, None, _) => {
                 anyhow::bail!("extension does not export tracker")
@@ -325,16 +329,18 @@ impl Extension {
         match self {
             Extension::V0_1_0_DRAFT(_, Some(tracker), _) => {
                 let series_id = series_id.to_owned();
-                let result = store
+                store
                     .run_concurrent(async |accessor| {
-                        tracker.call_get_entry(accessor, series_id).await
+                        let result = tracker
+                            .call_get_entry(accessor, series_id)
+                            .await?
+                            .map_err(|error| anyhow!("{error}"))?;
+                        match result {
+                            Some(entry) => Ok(Some(entry.try_into_with_store(accessor).await?)),
+                            None => Ok(None),
+                        }
                     })
-                    .await??
-                    .map_err(|error| anyhow!("{error}"))?;
-                match result {
-                    Some(entry) => Ok(Some(entry.try_into_with_store(&mut store).await?)),
-                    None => Ok(None),
-                }
+                    .await?
             }
             Extension::V0_1_0_DRAFT(_, None, _) => {
                 anyhow::bail!("extension does not export tracker")
@@ -352,15 +358,15 @@ impl Extension {
         match self {
             Extension::V0_1_0_DRAFT(_, Some(tracker), _) => {
                 let series_id = series_id.to_owned();
-                let result = store
+                store
                     .run_concurrent(async |accessor| {
-                        tracker
+                        let result = tracker
                             .call_save_entry(accessor, series_id, status.into(), details.into())
-                            .await
+                            .await?
+                            .map_err(|error| anyhow!("{error}"))?;
+                        result.try_into_with_store(accessor).await
                     })
-                    .await??
-                    .map_err(|error| anyhow!("{error}"))?;
-                result.try_into_with_store(&mut store).await
+                    .await?
             }
             Extension::V0_1_0_DRAFT(_, None, _) => {
                 anyhow::bail!("extension does not export tracker")

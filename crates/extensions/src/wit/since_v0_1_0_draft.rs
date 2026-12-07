@@ -118,7 +118,7 @@ impl From<crate::types::SearchFilter> for SearchFilter {
 impl TryFromWithStore<SeriesPage> for crate::types::SeriesPage {
     async fn try_from_with_store(
         page: SeriesPage,
-        store: &mut wasmtime::Store<WasmState>,
+        store: &wasmtime::component::Accessor<WasmState>,
     ) -> anyhow::Result<Self> {
         let mut items = Vec::new();
         for series in page.series {
@@ -163,7 +163,7 @@ impl From<RelationType> for crate::types::RelationType {
 impl TryFromWithStore<RelatedSeries> for crate::types::RelatedSeries {
     async fn try_from_with_store(
         related: RelatedSeries,
-        store: &mut wasmtime::Store<WasmState>,
+        store: &wasmtime::component::Accessor<WasmState>,
     ) -> anyhow::Result<Self> {
         Ok(crate::types::RelatedSeries {
             series: related.series.try_into_with_store(store).await?,
@@ -175,7 +175,7 @@ impl TryFromWithStore<RelatedSeries> for crate::types::RelatedSeries {
 impl TryFromWithStore<RelatedSeriesPage> for crate::types::RelatedSeriesPage {
     async fn try_from_with_store(
         page: RelatedSeriesPage,
-        store: &mut wasmtime::Store<WasmState>,
+        store: &wasmtime::component::Accessor<WasmState>,
     ) -> anyhow::Result<Self> {
         let mut items = Vec::new();
         for related in page.series {
@@ -190,7 +190,7 @@ impl TryFromWithStore<RelatedSeriesPage> for crate::types::RelatedSeriesPage {
 
 async fn try_optional_media_resource(
     resource: Option<MediaResource>,
-    store: &mut wasmtime::Store<WasmState>,
+    store: &wasmtime::component::Accessor<WasmState>,
 ) -> Option<crate::types::MediaResource> {
     let mr = resource?;
     match mr.try_into_with_store(store).await {
@@ -205,7 +205,7 @@ async fn try_optional_media_resource(
 impl TryFromWithStore<Spotlight> for crate::types::Spotlight {
     async fn try_from_with_store(
         spotlight: Spotlight,
-        store: &mut wasmtime::Store<WasmState>,
+        store: &wasmtime::component::Accessor<WasmState>,
     ) -> anyhow::Result<Self> {
         Ok(crate::types::Spotlight {
             series: spotlight.series.try_into_with_store(store).await?,
@@ -226,7 +226,7 @@ impl From<Collection> for crate::types::Collection {
 impl TryFromWithStore<Section> for crate::types::Section {
     async fn try_from_with_store(
         section: Section,
-        store: &mut wasmtime::Store<WasmState>,
+        store: &wasmtime::component::Accessor<WasmState>,
     ) -> anyhow::Result<Self> {
         match section {
             Section::Featured(series) => {
@@ -249,7 +249,7 @@ impl TryFromWithStore<Section> for crate::types::Section {
 impl TryFromWithStore<Series> for crate::types::Series {
     async fn try_from_with_store(
         series: Series,
-        store: &mut wasmtime::Store<WasmState>,
+        store: &wasmtime::component::Accessor<WasmState>,
     ) -> anyhow::Result<Self> {
         Ok(crate::types::Series {
             id: series.id,
@@ -264,7 +264,7 @@ impl TryFromWithStore<Series> for crate::types::Series {
 impl TryFromWithStore<EpisodesPage> for crate::types::EpisodesPage {
     async fn try_from_with_store(
         page: EpisodesPage,
-        store: &mut wasmtime::Store<WasmState>,
+        store: &wasmtime::component::Accessor<WasmState>,
     ) -> anyhow::Result<Self> {
         let mut items = Vec::new();
         for episode in page.episodes {
@@ -280,7 +280,7 @@ impl TryFromWithStore<EpisodesPage> for crate::types::EpisodesPage {
 impl TryFromWithStore<Episode> for crate::types::Episode {
     async fn try_from_with_store(
         episode: Episode,
-        store: &mut wasmtime::Store<WasmState>,
+        store: &wasmtime::component::Accessor<WasmState>,
     ) -> anyhow::Result<Self> {
         Ok(crate::types::Episode {
             id: episode.id,
@@ -296,7 +296,7 @@ impl TryFromWithStore<Episode> for crate::types::Episode {
 impl TryFromWithStore<Video> for crate::types::Video {
     async fn try_from_with_store(
         video: Video,
-        store: &mut wasmtime::Store<WasmState>,
+        store: &wasmtime::component::Accessor<WasmState>,
     ) -> anyhow::Result<Self> {
         Ok(crate::types::Video {
             media_resource: video.media_resource.try_into_with_store(store).await?,
@@ -309,9 +309,9 @@ impl TryFromWithStore<Video> for crate::types::Video {
 impl TryFromWithStore<Resource<HostRequest>> for HostRequest {
     async fn try_from_with_store(
         resource: Resource<HostRequest>,
-        store: &mut wasmtime::Store<WasmState>,
+        store: &wasmtime::component::Accessor<WasmState>,
     ) -> anyhow::Result<Self> {
-        let request = store.data_mut().http().table.delete(resource)?;
+        let request = store.with(|mut store| store.data_mut().http().table.delete(resource))?;
         Ok(request)
     }
 }
@@ -319,13 +319,13 @@ impl TryFromWithStore<Resource<HostRequest>> for HostRequest {
 impl TryFromWithStore<MediaResource> for crate::types::MediaResource {
     async fn try_from_with_store(
         media_resource: MediaResource,
-        store: &mut wasmtime::Store<WasmState>,
+        store: &wasmtime::component::Accessor<WasmState>,
     ) -> Result<Self> {
         match media_resource {
             MediaResource::HttpRequest(resource) => {
                 let host_request: HostRequest = resource.try_into_with_store(store).await?;
-                let (req, _options) = host_request
-                    .into_http(&mut *store, std::future::ready(Ok(())))
+                let (req, _options) = store
+                    .with(|mut store| host_request.into_http(&mut store, std::future::ready(Ok(()))))
                     .map_err(|e| anyhow::anyhow!("Failed to convert HTTP request: {e:?}"))?;
                 let (parts, body) = req.into_parts();
                 let bytes = body.collect().await?.to_bytes();
@@ -391,7 +391,7 @@ impl From<EntryDetails> for crate::types::EntryDetails {
 impl TryFromWithStore<Entry> for crate::types::Entry {
     async fn try_from_with_store(
         entry: Entry,
-        store: &mut wasmtime::Store<WasmState>,
+        store: &wasmtime::component::Accessor<WasmState>,
     ) -> anyhow::Result<Self> {
         Ok(Self {
             series: entry.series.try_into_with_store(store).await?,
@@ -404,7 +404,7 @@ impl TryFromWithStore<Entry> for crate::types::Entry {
 impl TryFromWithStore<EntriesPage> for crate::types::EntriesPage {
     async fn try_from_with_store(
         page: EntriesPage,
-        store: &mut wasmtime::Store<WasmState>,
+        store: &wasmtime::component::Accessor<WasmState>,
     ) -> anyhow::Result<Self> {
         let mut items = Vec::with_capacity(page.entries.len());
         for entry in page.entries {
