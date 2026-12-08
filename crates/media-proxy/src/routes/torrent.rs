@@ -37,14 +37,28 @@ pub(super) async fn handle_torrent_resource(
             let files = backend.list_files(&source).await?;
             tracing::debug!(count = files.len(), "selecting torrent files");
             let file_indices = selector.select(&files).await?;
-            tracing::trace!(?file_indices, "selected torrent files");
-            Some(AddTorrentOptions { file_indices })
+            let download_mode = selector.download_mode();
+            tracing::trace!(?file_indices, ?download_mode, "selected torrent files");
+            Some(AddTorrentOptions {
+                file_indices,
+                download_mode,
+            })
         } else {
             None
         };
 
+        let selected_order = options.as_ref().map(|opts| opts.file_indices.clone());
+
         tracing::debug!("adding torrent");
-        let torrent = backend.add_torrent(source, options).await?;
+        let mut torrent = backend.add_torrent(source, options).await?;
+        if let Some(order) = selected_order {
+            torrent.files.sort_by_key(|file| {
+                order
+                    .iter()
+                    .position(|&idx| idx == file.index)
+                    .unwrap_or(usize::MAX)
+            });
+        }
         tracing::debug!(torrent_id = %torrent.id, files = torrent.files.len(), "added torrent");
         state
             .active_torrents

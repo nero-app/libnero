@@ -15,9 +15,17 @@ pub enum TorrentSource {
     MagnetUri(String),
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum DownloadMode {
+    #[default]
+    OnDemand,
+    Eager,
+}
+
 #[derive(Clone, Debug)]
 pub struct AddTorrentOptions {
     pub file_indices: Vec<usize>,
+    pub download_mode: DownloadMode,
 }
 
 #[derive(Debug, Clone)]
@@ -61,6 +69,10 @@ pub trait TorrentBackend: Send + Sync {
 #[async_trait::async_trait]
 pub trait TorrentFileSelector: Send + Sync {
     async fn select(&self, files: &[TorrentFile]) -> Result<Vec<usize>>;
+
+    fn download_mode(&self) -> DownloadMode {
+        DownloadMode::OnDemand
+    }
 }
 
 pub(crate) fn is_torrent_response(url: &url::Url, headers: &http::HeaderMap) -> bool {

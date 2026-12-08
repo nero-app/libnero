@@ -1,13 +1,18 @@
+use std::collections::{HashMap, HashSet};
 use std::{path::PathBuf, sync::Arc};
 
 use anyhow::Result;
 use http::{Request, Response};
+use tokio::sync::Mutex;
 
-use crate::torrent::{AddTorrentOptions, Torrent, TorrentBackend, TorrentFile, TorrentSource};
+use crate::torrent::{
+    AddTorrentOptions, DownloadMode, Torrent, TorrentBackend, TorrentFile, TorrentSource,
+};
 
 pub struct RqbitTorrentBackend {
     api: librqbit::Api,
     client: reqwest::Client,
+    on_demand_active: Mutex<HashMap<String, usize>>,
 }
 
 impl RqbitTorrentBackend {
@@ -15,6 +20,7 @@ impl RqbitTorrentBackend {
         Self {
             api: librqbit::Api::new(session, None),
             client,
+            on_demand_active: Mutex::new(HashMap::new()),
         }
     }
 
@@ -103,16 +109,31 @@ impl TorrentBackend for RqbitTorrentBackend {
         tracing::debug!("adding torrent to session");
         let add_torrent = self.resolve_torrent_source(source).await?;
 
-        let options = match options {
-            Some(options) => Some(AddTorrentOptions {
-                only_files: Some(options.file_indices),
-                overwrite: true,
-                ..Default::default()
-            }),
-            None => None,
+        let (rqbit_options, selected_indices, on_demand_initial) = match options {
+            Some(options) => {
+                let on_demand = options.download_mode == DownloadMode::OnDemand
+                    && options.file_indices.len() > 1;
+                let initial_files = if on_demand {
+                    vec![options.file_indices[0]]
+                } else {
+                    options.file_indices.clone()
+                };
+                let initial = on_demand.then_some(options.file_indices[0]);
+                let selected: HashSet<usize> = options.file_indices.into_iter().collect();
+                (
+                    Some(AddTorrentOptions {
+                        only_files: Some(initial_files),
+                        overwrite: true,
+                        ..Default::default()
+                    }),
+                    Some(selected),
+                    initial,
+                )
+            }
+            None => (None, None, None),
         };
 
-        let added = self.api.api_add_torrent(add_torrent, options).await?;
+        let added = self.api.api_add_torrent(add_torrent, rqbit_options).await?;
 
         let files = added
             .details
@@ -120,7 +141,11 @@ impl TorrentBackend for RqbitTorrentBackend {
             .ok_or(anyhow::anyhow!("Torrent has no files"))?
             .into_iter()
             .enumerate()
-            .filter(|(_, f)| f.included)
+            .filter(|(index, f)| {
+                selected_indices
+                    .as_ref()
+                    .map_or(f.included, |selected| selected.contains(index))
+            })
             .filter_map(|(index, f)| {
                 let path = PathBuf::from(f.name);
                 let name = path.file_name()?.to_string_lossy().to_string();
@@ -133,11 +158,17 @@ impl TorrentBackend for RqbitTorrentBackend {
             return Err(anyhow::anyhow!("No valid files were included in torrent"));
         }
 
+        let id = added
+            .id
+            .ok_or(anyhow::anyhow!("Torrent ID not available"))?
+            .to_string();
+
+        if let Some(initial) = on_demand_initial {
+            self.on_demand_active.lock().await.insert(id.clone(), initial);
+        }
+
         let torrent = Torrent {
-            id: added
-                .id
-                .ok_or(anyhow::anyhow!("Torrent ID not available"))?
-                .to_string(),
+            id,
             name: added.details.name,
             files,
         };
@@ -159,7 +190,28 @@ impl TorrentBackend for RqbitTorrentBackend {
 
         let headers = request.headers();
 
-        let torrent_id = TorrentIdOrHash::Id(torrent_id.parse()?);
+        let torrent_id_str = torrent_id;
+        let torrent_id = TorrentIdOrHash::Id(torrent_id_str.parse()?);
+
+        {
+            let mut active = self.on_demand_active.lock().await;
+            if let Some(current) = active.get_mut(torrent_id_str) {
+                if *current != file_index {
+                    tracing::debug!(
+                        previous = *current,
+                        next = file_index,
+                        "switching on-demand torrent file"
+                    );
+                    self.api
+                        .api_torrent_action_update_only_files(
+                            torrent_id,
+                            &HashSet::from([file_index]),
+                        )
+                        .await?;
+                    *current = file_index;
+                }
+            }
+        }
 
         let mut stream = self.api.api_stream(torrent_id, file_index).await?;
 
@@ -236,6 +288,7 @@ impl TorrentBackend for RqbitTorrentBackend {
         use librqbit::api::TorrentIdOrHash;
 
         let idx = TorrentIdOrHash::Id(torrent.parse()?);
+        self.on_demand_active.lock().await.remove(torrent);
         tracing::debug!("removing torrent from session");
         self.api.api_torrent_action_delete(idx).await?;
         tracing::debug!("torrent removed from session");
