@@ -5,7 +5,7 @@ use nero_keyvalue_ttl::{KeyValueTTL, KeyValueTTLCtx, KeyValueTTLView};
 use nero_portal::{Portal, PortalCtx, PortalView};
 use semver::Version;
 use wasm_metadata::Metadata;
-use wasmtime::{Store, component::Component};
+use wasmtime::{Store, StoreLimits, StoreLimitsBuilder, component::Component};
 use wasmtime_wasi::{ResourceTable, WasiCtx, WasiCtxView, WasiView};
 use wasmtime_wasi_http::{WasiHttpCtx, WasiHttpView};
 
@@ -22,6 +22,7 @@ use crate::{
 pub(crate) struct ExtensionCtx {
     pub(crate) keyvalue: Option<KeyValueTTLCtx>,
     pub(crate) portal: Option<PortalCtx>,
+    pub(crate) max_memory_bytes: Option<usize>,
 }
 
 pub(crate) struct WasmState {
@@ -29,15 +30,21 @@ pub(crate) struct WasmState {
     ctx: WasiCtx,
     http_ctx: WasiHttpCtx,
     extension_ctx: Arc<ExtensionCtx>,
+    limits: StoreLimits,
 }
 
 impl WasmState {
     fn new(extension_ctx: Arc<ExtensionCtx>) -> Self {
+        let mut builder = StoreLimitsBuilder::new();
+        if let Some(max_memory) = extension_ctx.max_memory_bytes {
+            builder = builder.memory_size(max_memory);
+        }
         Self {
             table: ResourceTable::new(),
             ctx: WasiCtx::builder().build(),
             http_ctx: WasiHttpCtx::new(),
             extension_ctx,
+            limits: builder.build(),
         }
     }
 }
@@ -158,6 +165,15 @@ impl WasmExtension {
         self.supports_discover
     }
 
+    fn new_store(&self) -> Store<WasmState> {
+        let mut store = Store::new(
+            self.extension_pre.engine(),
+            WasmState::new(self.extension_ctx.clone()),
+        );
+        store.limiter(|state| &mut state.limits);
+        store
+    }
+
     fn identifier(&self) -> Option<String> {
         let name = self.metadata.name.as_deref()?;
         let version = self.metadata.version.as_ref()?;
@@ -168,10 +184,7 @@ impl WasmExtension {
 impl Extractor for WasmExtension {
     #[tracing::instrument(skip(self), fields(extension = self.identifier()), err)]
     async fn filters(&self) -> Result<Vec<FilterCategory>> {
-        let mut store = Store::new(
-            self.extension_pre.engine(),
-            WasmState::new(self.extension_ctx.clone()),
-        );
+        let mut store = self.new_store();
 
         let extension = self.extension_pre.instantiate(&mut store).await?;
         extension.filters(store).await
@@ -184,10 +197,7 @@ impl Extractor for WasmExtension {
         cursor: Option<&str>,
         filters: Vec<SearchFilter>,
     ) -> Result<SeriesPage> {
-        let mut store = Store::new(
-            self.extension_pre.engine(),
-            WasmState::new(self.extension_ctx.clone()),
-        );
+        let mut store = self.new_store();
 
         let extension = self.extension_pre.instantiate(&mut store).await?;
         extension.search(store, query, cursor, filters).await
@@ -195,10 +205,7 @@ impl Extractor for WasmExtension {
 
     #[tracing::instrument(skip(self), fields(extension = self.identifier()), err)]
     async fn get_series_info(&self, series_id: &str) -> Result<Series> {
-        let mut store = Store::new(
-            self.extension_pre.engine(),
-            WasmState::new(self.extension_ctx.clone()),
-        );
+        let mut store = self.new_store();
 
         let extension = self.extension_pre.instantiate(&mut store).await?;
         extension.get_series_info(store, series_id).await
@@ -210,10 +217,7 @@ impl Extractor for WasmExtension {
         series_id: &str,
         cursor: Option<&str>,
     ) -> Result<RelatedSeriesPage> {
-        let mut store = Store::new(
-            self.extension_pre.engine(),
-            WasmState::new(self.extension_ctx.clone()),
-        );
+        let mut store = self.new_store();
 
         let extension = self.extension_pre.instantiate(&mut store).await?;
         extension.get_related_series(store, series_id, cursor).await
@@ -225,10 +229,7 @@ impl Extractor for WasmExtension {
         series_id: &str,
         cursor: Option<&str>,
     ) -> Result<EpisodesPage> {
-        let mut store = Store::new(
-            self.extension_pre.engine(),
-            WasmState::new(self.extension_ctx.clone()),
-        );
+        let mut store = self.new_store();
 
         let extension = self.extension_pre.instantiate(&mut store).await?;
         extension
@@ -238,10 +239,7 @@ impl Extractor for WasmExtension {
 
     #[tracing::instrument(skip(self), fields(extension = self.identifier()), err)]
     async fn get_series_videos(&self, series_id: &str, episode_id: &str) -> Result<Vec<Video>> {
-        let mut store = Store::new(
-            self.extension_pre.engine(),
-            WasmState::new(self.extension_ctx.clone()),
-        );
+        let mut store = self.new_store();
 
         let extension = self.extension_pre.instantiate(&mut store).await?;
         extension
@@ -253,20 +251,14 @@ impl Extractor for WasmExtension {
 impl Tracker for WasmExtension {
     #[tracing::instrument(skip(self), fields(extension = self.identifier()), err)]
     async fn list_entries(&self, status: WatchStatus, cursor: Option<&str>) -> Result<EntriesPage> {
-        let mut store = Store::new(
-            self.extension_pre.engine(),
-            WasmState::new(self.extension_ctx.clone()),
-        );
+        let mut store = self.new_store();
         let extension = self.extension_pre.instantiate(&mut store).await?;
         extension.list_entries(store, status, cursor).await
     }
 
     #[tracing::instrument(skip(self), fields(extension = self.identifier()), err)]
     async fn get_entry(&self, series_id: &str) -> Result<Option<Entry>> {
-        let mut store = Store::new(
-            self.extension_pre.engine(),
-            WasmState::new(self.extension_ctx.clone()),
-        );
+        let mut store = self.new_store();
         let extension = self.extension_pre.instantiate(&mut store).await?;
         extension.get_entry(store, series_id).await
     }
@@ -282,10 +274,7 @@ impl Tracker for WasmExtension {
         status: WatchStatus,
         details: EntryDetails,
     ) -> Result<Entry> {
-        let mut store = Store::new(
-            self.extension_pre.engine(),
-            WasmState::new(self.extension_ctx.clone()),
-        );
+        let mut store = self.new_store();
         let extension = self.extension_pre.instantiate(&mut store).await?;
         extension
             .save_entry(store, series_id, status, details)
@@ -294,10 +283,7 @@ impl Tracker for WasmExtension {
 
     #[tracing::instrument(skip(self), fields(extension = self.identifier()), err)]
     async fn remove_entry(&self, series_id: &str) -> Result<()> {
-        let mut store = Store::new(
-            self.extension_pre.engine(),
-            WasmState::new(self.extension_ctx.clone()),
-        );
+        let mut store = self.new_store();
         let extension = self.extension_pre.instantiate(&mut store).await?;
         extension.remove_entry(store, series_id).await
     }
@@ -306,10 +292,7 @@ impl Tracker for WasmExtension {
 impl Discover for WasmExtension {
     #[tracing::instrument(skip(self), fields(extension = self.identifier()), err)]
     async fn get_sections(&self) -> Result<Vec<Section>> {
-        let mut store = Store::new(
-            self.extension_pre.engine(),
-            WasmState::new(self.extension_ctx.clone()),
-        );
+        let mut store = self.new_store();
         let extension = self.extension_pre.instantiate(&mut store).await?;
         extension.get_sections(store).await
     }
@@ -320,10 +303,7 @@ impl Discover for WasmExtension {
         collection_id: &str,
         cursor: Option<&str>,
     ) -> Result<SeriesPage> {
-        let mut store = Store::new(
-            self.extension_pre.engine(),
-            WasmState::new(self.extension_ctx.clone()),
-        );
+        let mut store = self.new_store();
         let extension = self.extension_pre.instantiate(&mut store).await?;
         extension.get_collection(store, collection_id, cursor).await
     }

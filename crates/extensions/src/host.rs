@@ -28,11 +28,29 @@ impl ExtensionOptions {
         self.ctx.portal = Some(PortalCtx::new(interaction, opener, callbacks));
         self
     }
+
+    pub fn with_max_memory(mut self, bytes: usize) -> Self {
+        self.ctx.max_memory_bytes = Some(bytes);
+        self
+    }
 }
 
 impl From<ExtensionOptions> for ExtensionCtx {
     fn from(options: ExtensionOptions) -> Self {
         options.ctx
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WasmHostConfig {
+    pub cache_enabled: bool,
+}
+
+impl Default for WasmHostConfig {
+    fn default() -> Self {
+        Self {
+            cache_enabled: true,
+        }
     }
 }
 
@@ -42,18 +60,30 @@ pub struct WasmHost {
 
 impl Default for WasmHost {
     fn default() -> Self {
-        Self {
-            engine: {
-                let mut config = wasmtime::Config::new();
-                config.wasm_component_model(true);
-                config.wasm_component_model_async(true);
-                wasmtime::Engine::new(&config).unwrap()
-            },
-        }
+        Self::new(WasmHostConfig::default()).expect("default wasmtime engine configuration")
     }
 }
 
 impl WasmHost {
+    pub fn new(host_config: WasmHostConfig) -> anyhow::Result<Self> {
+        let mut config = wasmtime::Config::new();
+        config.wasm_component_model(true);
+        config.wasm_component_model_async(true);
+        if host_config.cache_enabled {
+            match wasmtime::Cache::from_file(None) {
+                Ok(cache) => {
+                    config.cache(Some(cache));
+                }
+                Err(error) => {
+                    tracing::warn!(%error, "failed to initialize wasmtime compilation cache");
+                }
+            }
+        }
+        Ok(Self {
+            engine: wasmtime::Engine::new(&config)?,
+        })
+    }
+
     #[tracing::instrument(skip_all, fields(bytes = bytes.len()), err)]
     pub fn inspect(bytes: &[u8]) -> anyhow::Result<Metadata> {
         tracing::debug!("inspecting component");

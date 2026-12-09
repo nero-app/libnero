@@ -4,7 +4,7 @@ pub mod types;
 mod wit;
 
 pub use extension::WasmExtension;
-pub use host::{ExtensionOptions, WasmHost};
+pub use host::{ExtensionOptions, WasmHost, WasmHostConfig};
 pub use wasm_metadata::Metadata;
 
 pub use nero_keyvalue_ttl as keyvalue_ttl;
