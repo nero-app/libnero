@@ -29,6 +29,12 @@ pub struct TorrentConfig {
     pub torrent_file_selector: Option<Arc<dyn torrent::TorrentFileSelector>>,
 }
 
+#[cfg(feature = "torrent")]
+pub(crate) struct ActiveTorrent {
+    pub(crate) torrent: Torrent,
+    pub(crate) current_file: Option<String>,
+}
+
 pub(crate) struct ServerState {
     http_client: reqwest::Client,
     #[cfg(feature = "torrent")]
@@ -41,7 +47,7 @@ pub(crate) struct ServerState {
     stats: RwLock<stats::StatsRegistry>,
 
     #[cfg(feature = "torrent")]
-    active_torrents: RwLock<HashMap<String, Torrent>>,
+    active_torrents: RwLock<HashMap<String, ActiveTorrent>>,
 }
 
 pub struct MediaProxy {
@@ -127,17 +133,22 @@ impl MediaProxy {
     pub async fn stats(&self, id: &str) -> Option<stats::MediaStats> {
         #[cfg(feature = "torrent")]
         {
-            let torrent_id = self
+            let active = self
                 .state
                 .active_torrents
                 .read()
                 .await
                 .get(id)
-                .map(|torrent| torrent.id.clone());
+                .map(|entry| (entry.torrent.id.clone(), entry.current_file.clone()));
 
-            if let Some(torrent_id) = torrent_id {
+            if let Some((torrent_id, current_file)) = active {
                 return match self.state.torrent_backend.stats(&torrent_id).await {
-                    Ok(Some(stats)) => Some(stats::MediaStats::Torrent(stats)),
+                    Ok(Some(mut stats)) => {
+                        if stats.current_file.is_none() {
+                            stats.current_file = current_file;
+                        }
+                        Some(stats::MediaStats::Torrent(stats))
+                    }
                     Ok(None) => None,
                     Err(error) => {
                         tracing::debug!(%error, %torrent_id, "failed to read torrent stats");
@@ -159,9 +170,10 @@ impl MediaProxy {
     #[cfg(feature = "torrent")]
     #[tracing::instrument(level = "debug", skip(self))]
     async fn release_torrent(&self, resource_id: &str) {
-        let torrent = self.state.active_torrents.write().await.remove(resource_id);
+        let active = self.state.active_torrents.write().await.remove(resource_id);
 
-        if let Some(torrent) = torrent {
+        if let Some(active) = active {
+            let torrent = active.torrent;
             tracing::debug!(torrent_id = %torrent.id, "releasing torrent");
             match self.state.torrent_backend.cancel_torrent(&torrent.id).await {
                 Ok(()) => tracing::debug!(torrent_id = %torrent.id, "torrent released"),

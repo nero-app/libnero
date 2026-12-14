@@ -36,6 +36,7 @@ pub struct TorrentStats {
     pub peers_seen: u32,
     pub average_piece_download_ms: Option<u64>,
     pub time_remaining: Option<String>,
+    pub current_file: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

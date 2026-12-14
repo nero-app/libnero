@@ -28,7 +28,7 @@ pub(super) async fn handle_torrent_resource(
         .read()
         .await
         .get(&resource_id)
-        .cloned()
+        .map(|entry| entry.torrent.clone())
     {
         tracing::debug!(torrent_id = %torrent.id, "reusing active torrent");
         torrent
@@ -60,11 +60,23 @@ pub(super) async fn handle_torrent_resource(
             });
         }
         tracing::debug!(torrent_id = %torrent.id, files = torrent.files.len(), "added torrent");
-        state
-            .active_torrents
-            .write()
-            .await
-            .insert(resource_id.clone(), torrent.clone());
+        let is_eager_batch = torrent.files.len() > 1
+            && state
+                .torrent_file_selector
+                .as_ref()
+                .is_none_or(|selector| selector.download_mode() == crate::torrent::DownloadMode::Eager);
+        let current_file = if is_eager_batch {
+            torrent.name.clone().filter(|name| !name.is_empty())
+        } else {
+            None
+        };
+        state.active_torrents.write().await.insert(
+            resource_id.clone(),
+            crate::ActiveTorrent {
+                torrent: torrent.clone(),
+                current_file,
+            },
+        );
         torrent
     };
 
@@ -99,13 +111,27 @@ pub(crate) async fn handle_torrent_stream_request(
     tracing::debug!("serving torrent stream");
     let backend = &state.torrent_backend;
 
-    let torrent_id = state
-        .active_torrents
-        .read()
-        .await
-        .get(&resource_id)
-        .map(|torrent| torrent.id.clone())
-        .ok_or(Error::NotFound)?;
+    let is_on_demand = state
+        .torrent_file_selector
+        .as_ref()
+        .is_some_and(|selector| selector.download_mode() == crate::torrent::DownloadMode::OnDemand);
+    let torrent_id = {
+        let mut active_torrents = state.active_torrents.write().await;
+        let entry = active_torrents
+            .get_mut(&resource_id)
+            .ok_or(Error::NotFound)?;
+        if is_on_demand || entry.torrent.files.len() <= 1 {
+            entry.current_file = entry
+                .torrent
+                .files
+                .iter()
+                .find(|file| file.index == file_index)
+                .and_then(|file| file.path.file_name())
+                .and_then(|name| name.to_str())
+                .map(str::to_owned);
+        }
+        entry.torrent.id.clone()
+    };
     tracing::Span::current().record("torrent_id", &torrent_id);
 
     let (parts, _body) = incoming_request.into_parts();

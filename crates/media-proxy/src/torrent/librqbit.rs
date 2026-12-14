@@ -362,6 +362,7 @@ impl TorrentBackend for RqbitTorrentBackend {
             peers_seen,
             average_piece_download_ms,
             time_remaining,
+            current_file: None,
         }))
     }
 }
